@@ -778,6 +778,16 @@ proof = proof.Language(props.get("spell_check_language", "fr"));
 if (props.get("grammar_check", true)) proof = proof.GrammarCheck();
 te->EnableProofCheck(proof);
 }
+
+std::string face = props.get("font_face", ""); 
+int size = props.get("font_size", 0), weight = props.get("font_weight", 0);
+if (!face.empty() && size) {
+wxFontInfo info(size);
+info = info.FaceName(U(face));
+if (weight) info = info.Weight(weight);
+te->SetFont(wxFont(info));
+}
+
 return te;
 }
 
