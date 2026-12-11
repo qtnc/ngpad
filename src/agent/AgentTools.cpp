@@ -11,6 +11,7 @@
 #include <wx/regex.h>
 #include<algorithm>
 #include<set>
+#include<mutex>
 
 using json = nlohmann::json;
 
@@ -343,6 +344,12 @@ return true;
 Properties properties;
 LoadEditorConfig(properties, filename);
 return LoadFile(filename, text, properties);
+}
+
+bool ReadWorkspaceTextFile (const wxString& filename, wxString& text) {
+if (IsOpenInEditor(filename)) return ReadTextFile(filename, text);
+if (!wxFileExists(filename) || IsBinaryFile(filename)) return false;
+return ReadTextFile(filename, text, false);
 }
 
 // Write the new content of a file: in the editor if the file is open (without saving), otherwise on disk
@@ -971,36 +978,58 @@ t.requiresExplicitAllow = t.name=="run_command" || t.name=="run_lua";
 }
 }
 
-std::vector<AgentTool>& AgentTools::GetAll () {
-static std::vector<AgentTool> tools;
+static std::mutex registryMutex;
+
+// Registered tools; registryMutex must be held
+static std::vector<AgentToolPtr>& GetRegistry () {
+static std::vector<AgentToolPtr> tools;
 static bool initialized = false;
 if (!initialized) {
 initialized = true;
-RegisterBuiltinTools(tools);
+std::vector<AgentTool> builtin;
+RegisterBuiltinTools(builtin);
+for (auto& t: builtin) tools.push_back(std::make_shared<const AgentTool>(std::move(t)));
 }
 return tools;
 }
 
-void AgentTools::Register (const AgentTool& tool) {
-auto& tools = GetAll();
-for (auto& t: tools) {
-if (t.name==tool.name) {
-t = tool;
-return;
-}}
-tools.push_back(tool);
+std::vector<AgentToolPtr> AgentTools::GetAll () {
+std::lock_guard<std::mutex> lock(registryMutex);
+return GetRegistry();
 }
 
-const AgentTool* AgentTools::Find (const std::string& name) {
-for (auto& t: GetAll()) if (t.name==name) return &t;
+void AgentTools::Register (const AgentTool& tool) {
+auto ptr = std::make_shared<const AgentTool>(tool);
+std::lock_guard<std::mutex> lock(registryMutex);
+auto& tools = GetRegistry();
+for (auto& t: tools) {
+if (t->name==tool.name) {
+t = ptr;
+return;
+}}
+tools.push_back(ptr);
+}
+
+bool AgentTools::Unregister (const std::string& name) {
+std::lock_guard<std::mutex> lock(registryMutex);
+auto& tools = GetRegistry();
+auto it = std::find_if(tools.begin(), tools.end(), [&](auto& t){ return t->name==name; });
+if (it==tools.end()) return false;
+tools.erase(it);
+return true;
+}
+
+AgentToolPtr AgentTools::Find (const std::string& name) {
+std::lock_guard<std::mutex> lock(registryMutex);
+for (auto& t: GetRegistry()) if (t->name==name) return t;
 return nullptr;
 }
 
 json AgentTools::GetDefinitions (const AgentConfig& config) {
 json defs = json::array();
 for (auto& t: GetAll()) {
-if (GetPermission(t, config)==ToolPermission::Deny) continue;
-defs.push_back({ {"type", "function"}, {"function", { {"name", t.name}, {"description", t.description}, {"parameters", t.parameters} }} });
+if (GetPermission(*t, config)==ToolPermission::Deny) continue;
+defs.push_back({ {"type", "function"}, {"function", { {"name", t->name}, {"description", t->description}, {"parameters", t->parameters} }} });
 }
 return defs;
 }
@@ -1022,14 +1051,10 @@ auto tool = Find(name);
 return tool && GetPermission(*tool, config)!=ToolPermission::Deny;
 }
 
-ToolResult AgentTools::Execute (const std::string& name, const std::string& arguments, const ToolContext& baseContext, ToolPermission permission) {
+ToolResult AgentTools::Execute (const AgentTool& tool0, const std::string& arguments, const ToolContext& baseContext, ToolPermission permission) {
 ToolResult result;
-auto tool = Find(name);
-if (!tool) {
-std::string names;
-for (auto& t: GetAll()) names += (names.empty()? "" : ", ") + t.name;
-return ToolResult::Error(format("Unknown tool: {}. Available tools: {}", name, names));
-}
+auto tool = &tool0;
+const std::string& name = tool->name;
 if (permission==ToolPermission::Deny) return ToolResult::Error(format("The tool {} is disabled by the configuration. Only use the tools you were given.", name));
 ToolContext context = baseContext;
 context.permission = permission;

@@ -361,7 +361,7 @@ data["root"] = U(GetRoot());
 data["model"] = session->GetModel();
 data["effort"] = session->GetEffort();
 data["autoSaved"] = autoFile;
-// For information only: recomputed from the configuration when the conversation is opened again
+// Computed at the first request of the conversation, and reused as is when the conversation is opened again
 data["systemPrompt"] = session->GetSystemPrompt();
 data["usage"] = ordered_json(session->GetTotalUsage().ToJson());
 data["messages"] = ordered_json(session->GetMessages(true));
@@ -465,7 +465,7 @@ bool AgentDialog::LoadConversation (const nlohmann::json& data, const wxString& 
 if (!session || IsBusy()) return false;
 // The current conversation stays in its file
 AutoSave();
-if (!session->Restore(data["messages"], TokenUsage::FromJson(data.value("usage", nlohmann::json::object())))) return false;
+if (!session->Restore(data["messages"], TokenUsage::FromJson(data.value("usage", nlohmann::json::object())), data.contains("systemPrompt")? data["systemPrompt"] : nlohmann::json())) return false;
 std::string model = data.contains("model") && data["model"].is_string()? data["model"].get<std::string>() : "";
 if (!model.empty()) session->SetModel(model);
 if (data.contains("effort") && data["effort"].is_string()) session->SetEffort(data["effort"].get<std::string>());

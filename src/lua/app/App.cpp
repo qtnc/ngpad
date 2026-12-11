@@ -31,6 +31,10 @@ lua_rawseti(L, -2, ++i);
 return 1;
 }
 
+// AgentLua.cpp
+int LuaAddAgentTool (lua_State* L);
+int LuaRemoveAgentTool (lua_State* L);
+
 static AbstractDocument* AppCreateNewDoc (App& app) {
 return app.CreateNewEmptyDocument();
 }
@@ -104,6 +108,15 @@ Binding::LuaClass<App>(L, "App")
 .method("sayText", SYNC(&AppSayText))
 //F Stop screen reader speech by simulating a press and release of the Control key
 .method("stopSpeech", SYNC(&AppStopSpeech))
+
+//M Add a tool that AI agents can call, or replace a tool previously added with the same name. See the documentation of AI agents for details
+//P tool: table: nil: description of the tool, with the fields name, description, parameters, readOnly, confirm and handler
+.method("addAgentTool", &LuaAddAgentTool)
+
+//M Remove a tool added with addAgentTool
+//P name: string: nil: name of the tool to remove
+//R boolean: true if the tool was removed, false if no tool with this name was added by a script
+.method("removeAgentTool", &LuaRemoveAgentTool)
 
 //F Set the text of the clipboard
 //P text: string: nil: text to put into the clipboard

@@ -4,7 +4,6 @@
 #include "../common/println.hpp"
 #include<unordered_map>
 #include<thread>
-#include<optional>
 #include<algorithm>
 #include <wx/filename.h>
 
@@ -86,7 +85,11 @@ return u;
 AgentSession::AgentSession (const AgentConfig& cfg, const wxString& root0):
 config(cfg), root(root0), model(cfg.model), effort(cfg.effort), messages(json::array()), alive(std::make_shared<bool>(true)),
 cancelled(std::make_shared<std::atomic<bool>>(false)), luaEnv(std::make_shared<LuaEnvironment>()), grants(std::make_shared<SessionGrants>())
-{}
+{
+// Variables known when the conversation is created (${date}, ${root}...); those of the system prompt are replaced when it is computed
+AgentConfig::ExpandConversationVariables(config.headers, root);
+AgentConfig::ExpandConversationVariables(config.extraBody, root);
+}
 
 AgentSession::~AgentSession () {
 *alive = false;
@@ -106,6 +109,9 @@ toolsRunning = false;
 request = wxWebRequest();
 }
 messages = json::array();
+// A new conversation: the system prompt will be computed again, with the current date and context files
+systemPromptFrozen = false;
+systemPrompt.clear();
 // Globals defined by Lua scripts are forgotten
 luaEnv = std::make_shared<LuaEnvironment>();
 totalUsage = TokenUsage();
@@ -116,9 +122,11 @@ if (!completedOnly || !IsBusy() || exchangeStart>=messages.size()) return messag
 return json(messages.begin(), messages.begin() +exchangeStart);
 }
 
-bool AgentSession::Restore (const json& saved, const TokenUsage& total) {
+bool AgentSession::Restore (const json& saved, const TokenUsage& total, const json& savedSystemPrompt) {
 if (IsBusy() || !saved.is_array()) return false;
 messages = saved;
+systemPromptFrozen = savedSystemPrompt.is_string();
+systemPrompt = systemPromptFrozen? savedSystemPrompt.get<std::string>() : std::string();
 luaEnv = std::make_shared<LuaEnvironment>();
 totalUsage = total;
 usage = TokenUsage();
@@ -180,7 +188,7 @@ SubstituteEffort(extra, effort);
 for (auto& [key, value]: extra.items()) body[key] = value;
 if (!model.empty()) body["model"] = model;
 json tools = AgentTools::GetDefinitions(config);
-std::string systemPrompt = BuildSystemPrompt(!tools.empty());
+const std::string& systemPrompt = GetSystemPrompt();
 if (!tools.empty()) body["tools"] = tools;
 json msgs = json::array();
 if (!systemPrompt.empty()) msgs.push_back({ {"role", "system"}, {"content", systemPrompt} });
@@ -192,12 +200,34 @@ body["stream"] = false;
 return body;
 }
 
-std::string AgentSession::GetSystemPrompt () {
-return BuildSystemPrompt(!AgentTools::GetDefinitions(config).empty());
+const std::string& AgentSession::GetSystemPrompt () {
+if (!systemPromptFrozen) {
+systemPrompt = BuildSystemPrompt(!AgentTools::GetDefinitions(config).empty());
+systemPromptFrozen = true;
+}
+return systemPrompt;
+}
+
+// Content of a file of contextFiles, or empty if it doesn't exist or can't be read
+static std::string ReadContextFile (const std::string& name, const wxString& root, size_t maxChars) {
+wxFileName fn(U(name));
+if (!fn.IsAbsolute()) fn.MakeAbsolute(root);
+fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+wxString text;
+if (!ReadWorkspaceTextFile(fn.GetFullPath(), text)) return std::string();
+text.Replace("\r\n", "\n");
+std::string content = U(text);
+if (content.size()>maxChars) {
+size_t cut = maxChars;
+while (cut>0 && (static_cast<unsigned char>(content[cut]) & 0xC0)==0x80) cut--;
+content = content.substr(0, cut) + format("\n[Truncated: the file is longer than {} bytes.]", maxChars);
+}
+while (!content.empty() && (content.back()=='\n' || content.back()=='\r')) content.pop_back();
+return content;
 }
 
 std::string AgentSession::BuildSystemPrompt (bool hasTools) {
-std::string systemPrompt = config.systemPrompt;
+std::string systemPrompt = AgentConfig::ExpandConversationVariables(config.systemPrompt, root);
 if (hasTools) {
 if (!systemPrompt.empty()) systemPrompt += "\n\n";
 systemPrompt += format("The workspace root is the folder '{}'. All file paths are relative to it and use '/' as separator.", U(GetWorkspaceName(root)));
@@ -209,6 +239,13 @@ for (auto& p: paths.readablePaths) outside += (outside.empty()? "" : ", ") + U(p
 for (auto& p: paths.writablePaths) outside += (outside.empty()? "" : ", ") + U(p.path);
 if (!outside.empty()) systemPrompt += " Outside of the workspace, you can also access these files and directories, with absolute paths: " + outside + ".";
 if (AgentTools::IsEnabled("get_editor_context", config)) systemPrompt += " The user works in a text editor: when they refer to the current file, the selection, the cursor or 'here', call get_editor_context.";
+}
+// Instruction files of the project (AGENTS.md...), when they exist
+for (auto& name: config.contextFiles) {
+std::string content = ReadContextFile(name, root, config.limits.contextFileMaxChars);
+if (content.empty()) continue;
+if (!systemPrompt.empty()) systemPrompt += "\n\n";
+systemPrompt += format("Contents of {}:\n\n{}", name, content);
 }
 return systemPrompt;
 }
@@ -381,18 +418,21 @@ context.allowedCommands = config.allowedCommands;
 context.SetAllowedPaths(config.readablePaths, config.writablePaths);
 context.cancelled = cancelled;
 context.luaEnv = luaEnv;
-// Permissions are computed here, on the main thread, from the configuration; nullopt: unknown tool
-std::vector<std::optional<ToolPermission>> permissions;
+// Tools and permissions are found here, on the main thread, from the configuration; null tool: unknown tool.
+// The thread keeps its own reference to each tool, even if a script replaces or removes it meanwhile.
+std::vector<AgentToolPtr> tools;
+std::vector<ToolPermission> permissions;
 for (auto& call: calls) {
 std::string name = call.contains("function") && call["function"].is_object()? call["function"].value("name", "") : "";
 auto tool = AgentTools::Find(name);
-permissions.push_back(tool? std::optional<ToolPermission>(AgentTools::GetPermission(*tool, config)) : std::nullopt);
+tools.push_back(tool);
+permissions.push_back(tool? AgentTools::GetPermission(*tool, config) : ToolPermission::Deny);
 }
 // Tools run in their own thread, so that the interface stays responsive during long commands or searches.
 // Results come back to the main thread with CallAfter, only if the session still exists.
 toolsRunning = true;
 std::weak_ptr<bool> weakAlive = alive;
-std::thread([this, weakAlive, calls, permissions, context](){
+std::thread([this, weakAlive, calls, tools, permissions, context](){
 std::vector<ToolResult> results;
 bool stopped = false;
 for (size_t i=0; i<calls.size() && !context.IsCancelled(); i++) {
@@ -406,7 +446,7 @@ auto& a = function["arguments"];
 arguments = a.is_string()? a.get<std::string>() : a.dump();
 }}
 // The model may call a tool that wasn't offered to it: Execute never runs a denied tool
-ToolResult result = permissions[i]? AgentTools::Execute(name, arguments, context, *permissions[i]) : ToolResult::Error(format("Unknown tool: {}. Only use the tools you were given.", name));
+ToolResult result = tools[i]? AgentTools::Execute(*tools[i], arguments, context, permissions[i]) : ToolResult::Error(format("Unknown tool: {}. Only use the tools you were given.", name));
 results.push_back(result);
 json args;
 try { args = json::parse(arguments); } catch (...) { args = arguments; }

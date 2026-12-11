@@ -110,22 +110,33 @@ bool modifiesFiles = false;
 bool mainThread = false; // The handler works mostly with documents and the GUI: run it entirely on the main thread
 bool readOnly = false; // No side effect: allowed by default, and not affected by "*" in the tools setting
 bool requiresExplicitAllow = false; // Can do anything (commands, Lua): allowed without confirmation only by "allow" on its own key, never by "*"
+bool custom = false; // Defined by a script (app:addAgentTool), not built-in
 };
 
-// Registry of the tools an agent can use.
+typedef std::shared_ptr<const AgentTool> AgentToolPtr;
+
+// Registry of the tools an agent can use. All functions can be called from any thread.
 // Built-in tools are registered on first access; other tools (e.g. from Lua scripts) can be added with Register.
+// Tools are immutable once registered: a tool being executed stays valid even if it is replaced or removed meanwhile.
 class AgentTools {
 public:
-static std::vector<AgentTool>& GetAll ();
+// Snapshot of the registered tools, in the order of registration
+static std::vector<AgentToolPtr> GetAll ();
+// Add a tool, or replace the tool with the same name
 static void Register (const AgentTool& tool);
-static const AgentTool* Find (const std::string& name);
+static bool Unregister (const std::string& name);
+static AgentToolPtr Find (const std::string& name);
 static nlohmann::json GetDefinitions (const AgentConfig& config);
 // Effective permission of a tool for an agent: Allow, Ask or Deny (never Default). Deny means the tool isn't available at all
 static ToolPermission GetPermission (const AgentTool& tool, const AgentConfig& config);
 static bool IsEnabled (const std::string& name, const AgentConfig& config);
-// Can be called from any thread. permission: result of GetPermission
-static ToolResult Execute (const std::string& name, const std::string& arguments, const ToolContext& context, ToolPermission permission);
+// permission: result of GetPermission
+static ToolResult Execute (const AgentTool& tool, const std::string& arguments, const ToolContext& context, ToolPermission permission);
 };
+
+// Read a text file: the content of the editor if it is open, otherwise the file on disk with its encoding. False if it doesn't exist or is binary.
+// Line ends are converted to LF. Can be called from any thread.
+bool ReadWorkspaceTextFile (const wxString& filename, wxString& text);
 
 // Valid UTF-8 from bytes in UTF-8 or else in the given encoding; CRLF are converted to LF
 std::string ToValidUTF8 (const std::string& bytes, wxMBConv& fallback);
@@ -137,5 +148,10 @@ std::string ProposeCommandPattern (const std::string& command);
 
 ToolResult ToolRunCommand (const nlohmann::json& args, const ToolContext& context);
 ToolResult ToolRunLua (const nlohmann::json& args, const ToolContext& context);
+
+// Lua functions app:addAgentTool and app:removeAgentTool (AgentLua.cpp)
+struct lua_State;
+int LuaAddAgentTool (lua_State* L);
+int LuaRemoveAgentTool (lua_State* L);
 
 #endif

@@ -250,7 +250,7 @@ Conçue et implémentée le 2026-11-21. Buts : reprendre une conversation après
 
 ### Format (`AgentConversation.*`)
 - Extension définie à un seul endroit : `AGENT_CONVERSATION_EXT` (`.chat.json`) dans `AgentConversation.hpp`. Le filtre des boîtes de dialogue est construit à partir d'elle (`GetConversationFileFilter`, traduction `AgentConversationFilter` avec `{0}`).
-- JSON indenté (tabulations), `ordered_json` pour garder l'ordre des clés : `format` (`ngpad-agent-conversation`), `version` (1), `title` (titre personnalisé, vide sinon), `agent` (nom), `api`, `root`, `model`, `autoSaved`, `systemPrompt` (à titre d'information, recalculé à l'ouverture), `usage` (totaux de `/tokens`, `TokenUsage::ToJson`), `messages` (historique au format de l'API, tel quel), `transcript` (journal d'affichage).
+- JSON indenté (tabulations), `ordered_json` pour garder l'ordre des clés : `format` (`ngpad-agent-conversation`), `version` (1), `title` (titre personnalisé, vide sinon), `agent` (nom), `api`, `root`, `model`, `autoSaved`, `systemPrompt` (figé au premier message et réutilisé à l'ouverture depuis le 2026-12-11), `usage` (totaux de `/tokens`, `TokenUsage::ToJson`), `messages` (historique au format de l'API, tel quel), `transcript` (journal d'affichage).
 - Écriture par `.tmp` puis renommage (`WriteConversationFile`) : un plantage ne laisse jamais de fichier tronqué. Lecture : contrôle de `format`, `version`, `messages` (`ReadConversationFile`).
 - Pendant un échange, seuls les échanges terminés sont enregistrés : `AgentSession::GetMessages(true)` coupe à `exchangeStart`, `AgentEditor::GetTranscript(pendingStart)` aux entrées commencées avant l'échange en cours.
 
@@ -281,7 +281,7 @@ Menu contextuel (pas de barre de menus dans le dialogue) : copier, tout sélecti
 
 ## Prochaines étapes (décidées le 2026-11-28)
 
-Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Chacune fera l'objet d'une discussion séparée ; rien n'est commencé.
+Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Chacune fera l'objet d'une discussion séparée. 1, 2 et 3 faits le 2026-12-11 (voir « Avancement ») ; 4 et 5 pas commencés.
 
 ### 1. Variables de conversation et `contextFiles`
 - Deux moments de substitution :
@@ -452,3 +452,17 @@ Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Cha
   - `${env:NOM}` et `${file:chemin}` (relatif au dossier de `agents.json`) remplacés au chargement dans toutes les valeurs chaînes, après fusion des `defaults` (`AgentConfig::ExpandVariables`). Remplacement sur le JSON déjà analysé, donc pas d'injection possible, et en une seule passe (le contenu substitué n'est pas réinterprété). Fichier : BOM UTF-8 et fins de ligne finales retirés. Variable non définie / fichier illisible : erreur de chargement. Les autres `${...}` sont laissés pour plus tard. Pas de syntaxe d'échappement.
   - `UpdateEntry` (Toujours autoriser) relit le fichier brut : les `${...}` y sont conservés.
   - `shell` : `{command}` devient `${command}` (ancienne syntaxe plus reconnue ; `agents.json` et l'exemple mis à jour).
+- [x] Prochaines étapes 1 à 3 (2026-12-11 ; compilé, à tester dans l'interface). Doc dans `doc/agents.md` (sections « System prompt and context files », « Tools defined by scripts », « Web search »), exemple mis à jour.
+  - 1. `AgentConfig::ExpandConversationVariables` (`${date}`, `${date:format}`, `${lang}`, `${os}` = `wxGetOsDescription()`, `${root}`) ; même analyseur que `${env:}` / `${file:}` (`SubstituteVariables` avec un résolveur). Appliqué à `headers` et `extraBody` dans le constructeur d'`AgentSession` (copie de la config), et à `systemPrompt` quand il est calculé.
+    - `contextFiles` (concaténé avec `defaults`), lu par `ReadWorkspaceTextFile` (contenu de l'éditeur si ouvert, sinon disque ; absent ou binaire = ignoré), coupé à `limits.contextFileMaxChars` (20000 octets), ajouté après la phrase des outils sous `Contents of <nom>:`.
+    - Prompt système figé : `AgentSession::GetSystemPrompt()` le calcule au premier appel (premier envoi) puis le garde ; `Clear` l'oublie ; `Restore(messages, usage, systemPrompt)` reprend celui du fichier s'il y en a un (y compris les anciens fichiers, où il était « à titre d'information »), sinon il sera recalculé.
+  - 2. `app:addAgentTool{name, description, parameters, readOnly, confirm, handler}` et `app:removeAgentTool(name)` (`AgentLua.cpp`, liés dans `src/lua/app/App.cpp`). Décisions :
+    - Nom d'un outil intégré refusé (erreur Lua) ; même nom qu'un outil de script = remplacement (permet de recharger un script). `removeAgentTool` ne retire que les outils de scripts.
+    - `parameters` simplifié (`{nom = {type=..., description=..., required=true}}`, ou une chaîne = le type, `string` par défaut) ou schéma JSON complet (`type = "object"`). Tables vides converties en objets, sauf `required` / `enum`.
+    - Confirmation automatique avant l'appel (nom de l'outil + arguments JSON en détails) si `confirm` (défaut : `not readOnly`), via `ToolContext::Confirm` (donc permission `allow` et autorisations de session respectées). `confirm = false` : le handler demande lui-même avec `ctx.confirm`.
+    - `ctx` : `root`, `toolName`, `resolvePath(path, "read"|"write")` (écriture hors racine non couverte → confirmation immédiate, clé `AgentConfirmToolWrite`), `relativePath`, `confirm(message, details)`, `isCancelled()`. Fonctions liées à une boîte vidée au retour du handler (un `ctx` gardé par le script ne pointe jamais sur un contexte détruit). Le verrou Lua est relâché pendant les confirmations (`LuaUnlocker`).
+    - Résultat : chaîne / nombre / booléen, table → JSON, `nil, message` ou `error()` → `Error: ...`. Pas de métaméthode appelée hors appel protégé (pas de `luaL_tolstring`).
+    - Handlers rangés dans une table du registre Lua par identifiant unique (`ngpad.agentToolHandlers`), jamais réutilisé : un outil remplacé ou retiré pendant son exécution ne peut pas appeler une autre fonction, et rien à libérer à la fermeture de l'état Lua.
+    - Registre d'outils rendu sûr entre threads : `AgentToolPtr` (`shared_ptr<const AgentTool>`) sous mutex ; `GetAll` renvoie une copie ; `HandleToolCalls` résout les outils sur le thread principal et les passe au thread (`Execute(const AgentTool&, ...)`).
+    - Toujours pas de protection contre les boucles infinies (comme `run_lua`). Pas d'option `requiresExplicitAllow` pour les outils de scripts (`"*": "allow"` les autorise).
+  - 3. Doc seulement (recherche côté fournisseur par `extraBody`, outil `fetch_url` en script, risque d'exfiltration → `ask`).

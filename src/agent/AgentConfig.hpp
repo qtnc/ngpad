@@ -19,6 +19,7 @@ int searchMaxLineLength = 200;
 int maxResultChars = 50000;
 int commandTimeout = 60; // Seconds
 int commandMaxTimeout = 600;
+int contextFileMaxChars = 20000; // Maximum size of each file of contextFiles added to the system prompt, in bytes
 };
 
 // Default: the built-in permission of the tool (allow for tools without side effects, ask for the others)
@@ -40,12 +41,16 @@ bool toolsListClosed = false;
 ToolPermission otherToolsSetting = ToolPermission::Default;
 std::vector<std::string> allowedCommands; // Glob patterns of commands run_command can run without confirmation
 std::vector<std::string> readablePaths, writablePaths; // Files and directories outside the workspace the tools can access, as given in the configuration
+std::vector<std::string> contextFiles; // Files relative to the workspace root added to the system prompt when they exist (AGENTS.md...)
 AgentLimits limits;
 
 static AgentConfig FromJson (const nlohmann::json& j);
 // Replace ${env:NAME} and ${file:path} in all the string values of an entry (not in keys). The substituted text is never parsed again.
 // Relative file paths are resolved from configDir. Other ${...} are kept as is, as ${command} and ${effort} which are substituted later.
 static void ExpandVariables (nlohmann::json& j, const wxString& configDir, const std::string& agent);
+// Replace the variables known when a conversation is created: ${date}, ${date:format}, ${lang}, ${os} and ${root}. Other ${...} are kept.
+static std::string ExpandConversationVariables (const std::string& s, const wxString& root);
+static void ExpandConversationVariables (nlohmann::json& j, const wxString& root);
 static bool LoadAll (std::vector<AgentConfig>& configs, wxString& error);
 // Modify the entry of an agent in agents.json, found by its name. The order of keys is kept, but comments are lost.
 // The previous file is kept as agents.json.bak. update receives the entry, and the defaults (empty object if none).

@@ -46,6 +46,8 @@ ToolContext::ConfirmCallback confirmCallback;
 size_t exchangeStart = 0;
 int toolIterations = 0;
 TokenUsage usage, totalUsage;
+std::string systemPrompt; // Computed once for a conversation, at the first request, and saved with it
+bool systemPromptFrozen = false;
 
 std::string BuildSystemPrompt (bool hasTools);
 nlohmann::json BuildRequestBody ();
@@ -75,9 +77,11 @@ void SetConfirmCallback (const ToolContext::ConfirmCallback& callback) { confirm
 void Clear ();
 // History in the API format; while an exchange is in progress, only the completed exchanges if completedOnly
 nlohmann::json GetMessages (bool completedOnly = true) const;
-std::string GetSystemPrompt ();
+// System prompt of the conversation: computed from the configuration, the variables and the context files at the first call, then kept until Clear
+const std::string& GetSystemPrompt ();
 // Replace the conversation by a saved one. Lua globals and session grants aren't restored.
-bool Restore (const nlohmann::json& messages, const TokenUsage& total);
+// systemPrompt: the one saved with the conversation, reused as is; null to compute it again at the next request
+bool Restore (const nlohmann::json& messages, const TokenUsage& total, const nlohmann::json& systemPrompt = nullptr);
 bool UndoLastExchange (wxString* prompt = nullptr);
 bool Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback = nullptr);
 bool ListModels (const ModelListCallback& callback, bool forceRefresh = false);

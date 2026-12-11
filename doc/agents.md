@@ -71,7 +71,7 @@ A saved conversation can be opened with Ctrl+O in a conversation window, or with
 
 The window is restored as it was: messages, answers, tool calls, errors, outputs of commands, title, model, reasoning level and the totals of `/tokens`. `/undo` and `/retry` work as before. However, permissions given with Allow for this session aren't restored, nor the global variables defined by `run_lua`.
 
-The file contains, in JSON, the messages exactly as they are sent to the server (key `messages`, with the tool calls and their results; the answers of the model are kept with all the fields returned by the server, such as its reasoning, and sent back as they are in the next requests), the system prompt for information (it is computed again from the configuration when the conversation is opened), and what is displayed in the window (key `transcript`). Be careful: it therefore contains everything the agent has read, including the content of files.
+The file contains, in JSON, the messages exactly as they are sent to the server (key `messages`, with the tool calls and their results; the answers of the model are kept with all the fields returned by the server, such as its reasoning, and sent back as they are in the next requests), the system prompt (key `systemPrompt`: computed at the first message, see System prompt and context files below, and reused as is when the conversation is opened again), and what is displayed in the window (key `transcript`). Be careful: it therefore contains everything the agent has read, including the content of files.
 While the agent is working, only the completed exchanges are saved.
 
 ## Tools
@@ -92,6 +92,8 @@ Tool | Description
 `delete_file` | Delete a file or a directory with all its content, by moving it to the trash
 `run_command` | Run a command line in the workspace or one of its subdirectories (see below)
 `run_lua` | Run Lua code inside the editor, with access to the whole [scripting API](scripting-reference.html) (see below)
+
+Scripts and plugins can add their own tools: see Tools defined by scripts below.
 
 Tools are executed in a separate thread: the editor stays usable while a command or a long search is running. Shift+Escape cancels the work of the agent; a running command is then killed.
 
@@ -151,6 +153,64 @@ Lua scripts and deletions can only be allowed once: each of them is confirmed.
 For `delete_file`, `run_command`, `run_lua`, and modifications outside of the workspace, the default button is Deny.
 If the agent window is minimized when a confirmation is needed, it is restored first.
 
+### Tools defined by scripts
+
+A script or a plugin can add tools with `app:addAgentTool`. They are used by agents exactly as built-in tools: they appear in the conversation, and the `tools` setting, permissions, confirmations, limits and Shift+Escape apply to them in the same way.
+
+```lua
+app:addAgentTool {
+  name = "count_words",
+  description = "Count the words of a text file of the workspace.",
+  parameters = {
+    path = { type = "string", description = "Path of the file, relative to the workspace root.", required = true },
+  },
+  readOnly = true,
+  handler = function (args, ctx)
+    local file, err = ctx.resolvePath(args.path, "read")
+    if not file then return nil, err end
+    local text = io.readfile(file)
+    local count = 0
+    for _ in text:gmatch("%S+") do count = count + 1 end
+    return args.path .. " contains " .. count .. " words."
+  end,
+}
+```
+
+Field | Type | Description
+-----|-----|-----
+name | string | Name of the tool, required: 1 to 64 letters, digits, `_` or `-`. By convention, in English, in snake case, in the form verb\_noun. A built-in tool can't be replaced; adding a tool with the name of a tool already added by a script replaces it
+description | string | Description of the tool for the model, required. Write it in English, and explain when the tool should be used: the model only knows the tool through it
+parameters | table | Parameters of the tool. Each key is the name of a parameter, and its value a table with `type` (`string` by default, `integer`, `number`, `boolean`, `array` or `object`), `description`, and `required = true` if the parameter is required; other keys, such as `enum` or `items`, are passed as they are. A string alone gives the type. A complete JSON schema can also be given, with `type = "object"` and `properties`. Without parameters, the tool takes none
+readOnly | boolean | `true` if the tool has no side effect: its built-in permission is then `allow`, otherwise `ask` (see Tools in the Configuration section). Default: false
+confirm | boolean | Whether the user is asked before each call, according to the permission of the tool, with the name of the tool and its arguments. Default: `true`, unless the tool is read-only. Set it to `false` when the handler asks a more precise confirmation itself with `ctx.confirm`
+handler | function | Function called with two parameters, the arguments given by the model (a table) and a context `ctx` (see below)
+
+The handler returns the result given to the model: a string, a number or a boolean, or a table, which is converted to JSON. To report an error, return `nil` followed by a message, or raise an error with `error()`: the result then begins with `Error:`, so that the model knows the call failed. When the result is too long, it is cut according to the `maxResultChars` limit.
+
+The context `ctx` contains:
+
+Field | Description
+-----|-----
+`ctx.root` | Absolute path of the workspace root
+`ctx.toolName` | Name of the tool being called
+`ctx.resolvePath(path, mode)` | Absolute path of a path given by the model, relative to the workspace root or absolute. `mode` is `"read"` (default) or `"write"`. Outside of the workspace, the same rules as for built-in tools apply (see Paths above): the user may be asked first, and if the access is refused, `nil` and an error message are returned. Always use it before accessing a path given by the model
+`ctx.relativePath(path)` | Path as shown to the model: relative to the workspace root, or absolute outside of it, always with `/`
+`ctx.confirm(message, details)` | Ask a confirmation to the user, unless the tool is allowed by its permission or for the session. `details` is an optional long text shown in a text field. Returns `true` if allowed. If the user chooses to stop the agent, `false` is returned, and the agent stops once the handler is finished
+`ctx.isCancelled()` | `true` when the user has cancelled the work of the agent with Shift+Escape or stopped it: a long handler should then stop as soon as possible
+
+The handler is run in the thread of the tools, as `run_lua`: functions of the scripting API which use documents and the interface are run on the main thread. Don't keep `ctx` after the handler is finished: it can't be used anymore. As for `run_lua`, there is currently no protection against a handler which never ends.
+
+`app:removeAgentTool(name)` removes a tool added by a script. Tools are sent to the model with each request: a tool added or removed is taken into account from the next request, including in conversations already open.
+
+### Web search
+
+A model never searches the web, nor reads web pages, by itself: it can only do it through a tool. There are two ways to give it one:
+
+- Some providers can run web searches on their side, for the model, if you ask it in the request. It is usually configured with `extraBody`, for example `"extraBody": { "plugins": [{ "id": "web" }] }` with OpenRouter, or by choosing a model made for that. Check the documentation of your provider for the exact configuration and its cost. The sources returned by the provider are kept with the answers in the conversation file.
+- A tool defined by a script, for example a `fetch_url` tool reading a web page with the WebRequest object of the scripting API, or a search tool using the API of a search engine with your own key.
+
+Be careful: a tool accessing the web can be used to send the content of your files anywhere, if the model is manipulated by a text it has read (a file, a web page...) containing malicious instructions. Leave such tools to `ask` (the default for a tool which isn't read-only), and read the URLs before allowing them.
+
 ## Configuration
 
 Agents are configured in the file `config/agents.json`. As for other configuration files, it is searched first in the user configuration directory, and then in the directory of the application.
@@ -173,7 +233,7 @@ The file can also be an object with two keys: `agents`, the array of agents, and
 
 Here, both agents have a timeout of 300 seconds and read at most 300 lines; the second one also lists at most 100 entries.
 
-`allowedCommands`, `readablePaths` and `writablePaths` are an exception: the items given in `defaults` and those of the agent are added together.
+`allowedCommands`, `readablePaths`, `writablePaths` and `contextFiles` are an exception: the items given in `defaults` and those of the agent are added together.
 
 In any string value, including in `headers`, `extraBody` and `defaults`, the following variables are replaced when the configuration is read:
 
@@ -184,6 +244,16 @@ Variable | Replaced by
 
 For example, `"headers": { "Authorization": "Bearer ${file:openrouter.key}" }` keeps the API key out of `agents.json`, and `"systemPrompt": "${file:prompt.md}"` allows long instructions written in a file of their own.
 The replacement is made on values already read from the JSON: the content of a variable can contain quotes, backslashes or new lines without any escaping, and is never interpreted again (a file containing `${env:X}` stays as it is). Other `${...}` are kept, as `${command}` in `shell` and `${effort}` in `extraBody`, which are replaced later.
+
+The following variables are replaced when a conversation is created: in `headers` and `extraBody` when the conversation window is opened, and in `systemPrompt` at the first message (see System prompt and context files below).
+
+Variable | Replaced by
+-----|-----
+`${date}` | The current date, in the format `2026-11-28`
+`${date:format}` | The current date in the given format, for example `${date:%d.%m.%Y}`. See the documentation of `strftime` for the possible codes
+`${lang}` | The language of the user interface, for example `fr` or `fr-CH`
+`${os}` | The name and version of the operating system, for example `Windows 10 (build 19045), 64-bit edition`. It helps the model to write commands for the right system
+`${root}` | The absolute path of the workspace root, with `/` as separator
 
 Key | Value type | Default value | Description
 -----|-----|-----|-----
@@ -200,12 +270,22 @@ tools | array or object | all tools | Tools the agent can use, and their permiss
 allowedCommands | array | | Commands `run_command` can run without confirmation (see below)
 readablePaths | array | | Files and directories outside of the workspace the agent can read without asking (see below)
 writablePaths | array | | Files and directories outside of the workspace the agent can read and modify as in the workspace (see below)
+contextFiles | array | | Files of the workspace added to the system prompt when they exist, for example `["AGENTS.md"]` (see below)
 shell | string | cmd /s /c "${command}" | Command line used by `run_command`. `${command}` is replaced by the command given by the agent; without `${command}`, the command is added at the end. It can also be used to run commands through a program filtering their output, for example to reduce the number of tokens
 maxToolIterations | integer | 15 | Maximum number of successive tool call rounds for a single message. When exceeded, the agent stops with an error
 limits | object | | Limits on the size of tool results (see below)
 extraBody | object | | Additional parameters added as is to the body of each request, for parameters specific to a server or a model. `${effort}` is replaced by the current reasoning level (see below)
 effort | string | | Reasoning level at the start of the conversation: `none`, `minimal`, `low`, `medium`, `high` or `xhigh`. It can be changed later with `/effort`
 conversationsDir | string | | Directory where conversations are saved automatically, also proposed when saving or opening a conversation. By default, the `conversations` directory next to the `config` directory containing `agents.json`: in the user configuration directory, or in the directory of the application. A relative path is relative to the workspace root: `.` is the workspace root itself, `.agents` its subdirectory `.agents`. Missing directories are created
+
+### System prompt and context files
+
+The system prompt is made of `systemPrompt`, where the variables above are replaced, followed, when the agent has tools, by a sentence telling the model the name of the workspace and the paths it can use, and then by the content of the files of `contextFiles`.
+
+`contextFiles` lists files containing instructions for the project, such as `AGENTS.md` or `CLAUDE.md`, with paths relative to the workspace root. Each file which exists is added to the system prompt, after a line `Contents of AGENTS.md:`; files which don't exist are ignored without error. If a file is open in the editor, its content in the editor is used. Each file is cut at the `contextFileMaxChars` limit.
+Contrary to `${file:...}`, these files are read in the workspace: a project can therefore give instructions to the model, but never change the configuration of the agent.
+
+The system prompt is computed once, when the first message of the conversation is sent: changing the configuration or a context file afterwards doesn't change it. It is saved with the conversation, and reused as is when the conversation is opened again. `/clear` starts a new conversation, whose system prompt will be computed again.
 
 ### Tools
 
@@ -216,7 +296,7 @@ Permission | Meaning
 `allow` | The tool is used without confirmation
 `ask` | Each use of the tool must be confirmed (see Confirmations above)
 `deny` | The tool isn't available
-`default` | The built-in permission of the tool: `allow` for tools without side effects (`list_files`, `read_file`, `search_files`, `get_editor_context`, `open_in_editor`), `ask` for all the others
+`default` | The built-in permission of the tool: `allow` for tools without side effects (`list_files`, `read_file`, `search_files`, `get_editor_context`, `open_in_editor`, and tools defined by scripts with `readOnly = true`), `ask` for all the others
 
 `tools` can be given in three ways:
 
@@ -275,6 +355,7 @@ searchMaxLineLength | 200 | Matching lines longer than this number of characters
 maxResultChars | 50000 | Maximum size of any tool result, in bytes
 commandTimeout | 60 | Time in seconds after which a command run by `run_command` is killed, when the agent doesn't give another timeout
 commandMaxTimeout | 600 | Maximum timeout the agent can give to `run_command`, in seconds
+contextFileMaxChars | 20000 | Maximum size of each file of `contextFiles` added to the system prompt, in bytes
 
 When a limit is reached, the result tells the agent how to get the rest, for example by reading the next lines or by using a more specific pattern.
 

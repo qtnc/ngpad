@@ -5,6 +5,7 @@
 #include <wx/log.h>
 #include <wx/filename.h>
 #include <wx/utils.h>
+#include <wx/datetime.h>
 #include<fstream>
 #include<iterator>
 #include<algorithm>
@@ -72,6 +73,7 @@ else throw std::runtime_error(format("agent \"{}\": \"tools\" must be an array o
 ReadStringList(j, "allowedCommands", c.name, c.allowedCommands);
 ReadStringList(j, "readablePaths", c.name, c.readablePaths);
 ReadStringList(j, "writablePaths", c.name, c.writablePaths);
+ReadStringList(j, "contextFiles", c.name, c.contextFiles);
 if (j.contains("limits") && j["limits"].is_object()) {
 auto& l = j["limits"];
 c.limits.readMaxLines = l.value("readMaxLines", c.limits.readMaxLines);
@@ -81,6 +83,7 @@ c.limits.searchMaxLineLength = l.value("searchMaxLineLength", c.limits.searchMax
 c.limits.maxResultChars = l.value("maxResultChars", c.limits.maxResultChars);
 c.limits.commandTimeout = l.value("commandTimeout", c.limits.commandTimeout);
 c.limits.commandMaxTimeout = l.value("commandMaxTimeout", c.limits.commandMaxTimeout);
+c.limits.contextFileMaxChars = l.value("contextFileMaxChars", c.limits.contextFileMaxChars);
 }
 return c;
 }
@@ -97,7 +100,9 @@ while (!content.empty() && (content.back()=='\n' || content.back()=='\r')) conte
 return content;
 }
 
-static std::string ExpandString (const std::string& s, const wxString& configDir, const std::string& agent) {
+// Replace each ${name} for which resolve returns true. Other ${...} are kept as is. The substituted text is never parsed again.
+typedef std::function<bool(const std::string& name, std::string& value)> VariableResolver;
+static std::string SubstituteVariables (const std::string& s, const VariableResolver& resolve) {
 std::string result;
 size_t pos = 0;
 while (true) {
@@ -106,13 +111,7 @@ if (start==std::string::npos) break;
 size_t end = s.find('}', start +2);
 if (end==std::string::npos) break;
 std::string name = s.substr(start +2, end -start -2), value;
-if (name.compare(0, 4, "env:")==0) {
-wxString v;
-if (!wxGetEnv(U(name.substr(4)), &v)) throw std::runtime_error(format("agent \"{}\": environment variable {} of ${{{}}} not defined", agent, name.substr(4), name));
-value = U(v);
-}
-else if (name.compare(0, 5, "file:")==0) value = ReadVariableFile(name.substr(5), configDir, agent);
-else {
+if (!resolve(name, value)) {
 // Unknown here: kept for a later substitution
 result.append(s, pos, end +1 -pos);
 pos = end +1;
@@ -124,6 +123,54 @@ pos = end +1;
 }
 result.append(s, pos, std::string::npos);
 return result;
+}
+
+static std::string ExpandString (const std::string& s, const wxString& configDir, const std::string& agent) {
+return SubstituteVariables(s, [&](const std::string& name, std::string& value){
+if (name.compare(0, 4, "env:")==0) {
+wxString v;
+if (!wxGetEnv(U(name.substr(4)), &v)) throw std::runtime_error(format("agent \"{}\": environment variable {} of ${{{}}} not defined", agent, name.substr(4), name));
+value = U(v);
+return true;
+}
+if (name.compare(0, 5, "file:")==0) {
+value = ReadVariableFile(name.substr(5), configDir, agent);
+return true;
+}
+return false;
+});
+}
+
+std::string AgentConfig::ExpandConversationVariables (const std::string& s, const wxString& root) {
+if (s.find("${")==std::string::npos) return s;
+return SubstituteVariables(s, [&](const std::string& name, std::string& value){
+if (name=="date") value = U(wxDateTime::Now().FormatISODate());
+else if (name.compare(0, 5, "date:")==0) value = U(wxDateTime::Now().Format(U(name.substr(5))));
+else if (name=="lang") {
+// BCP 47 style: fr-CH rather than fr_CH
+value = wxGetApp().GetLocale();
+std::replace(value.begin(), value.end(), '_', '-');
+}
+else if (name=="os") value = U(wxGetOsDescription());
+else if (name=="root") {
+wxFileName fn = wxFileName::DirName(root);
+fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+wxString path = fn.GetFullPath();
+while (path.size()>1 && path.EndsWith(wxFILE_SEP_PATH)) path.RemoveLast();
+path.Replace("\\", "/");
+value = U(path);
+}
+else return false;
+return true;
+});
+}
+
+void AgentConfig::ExpandConversationVariables (json& j, const wxString& root) {
+if (j.is_string()) {
+auto& s = j.get_ref<std::string&>();
+s = ExpandConversationVariables(s, root);
+}
+else if (j.is_object() || j.is_array()) for (auto& item: j) ExpandConversationVariables(item, root);
 }
 
 void AgentConfig::ExpandVariables (json& j, const wxString& configDir, const std::string& agent) {
@@ -194,7 +241,7 @@ return true;
 
 // Keys whose array values from defaults are concatenated with those of the agent, instead of being replaced
 static bool IsConcatenatedKey (const std::string& key) {
-return key=="allowedCommands" || key=="readablePaths" || key=="writablePaths";
+return key=="allowedCommands" || key=="readablePaths" || key=="writablePaths" || key=="contextFiles";
 }
 
 // Merge defaults into an agent entry: missing keys are copied, objects are merged recursively, the whitelists above are concatenated (defaults first), and any other value of the agent wins

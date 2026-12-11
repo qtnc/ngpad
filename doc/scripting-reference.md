@@ -5,6 +5,12 @@ title: Scripting reference
 ## App
 Type representing the application. A single instance of this type exists, under the global variable `app`.
 
+### app:addAgentTool (tool)
+Add a tool that AI agents can call, or replace a tool previously added with the same name. See the documentation of AI agents for details
+
+**Parameters:**
+* tool: table: description of the tool, with the fields name, description, parameters, readOnly, confirm and handler
+
 ### app:execute (command)
 Execute a command and put the result in a new tab/window. This is equivalent to Tools>Run... or F10
 
@@ -59,6 +65,15 @@ Execute a quick jump command. This is equivalent to Ctrl+J
 **Returns:**
 * boolean: true if the quick jump command succeeded
 
+### app:removeAgentTool (name)
+Remove a tool added with addAgentTool
+
+**Parameters:**
+* name: string: name of the tool to remove
+
+**Returns:**
+* boolean: true if the tool was removed, false if no tool with this name was added by a script
+
 ### App.sayText (text, interrupt=false)
 send some text to the live region, to be spoken by screen readers
 
@@ -71,6 +86,9 @@ Set the text of the clipboard
 
 **Parameters:**
 * text: string: text to put into the clipboard
+
+### App.stopSpeech ()
+Stop screen reader speech by simulating a press and release of the Control key
 
 ### Properties
 Name | Type | Readable | Writable | Description
@@ -1143,6 +1161,18 @@ Append some text at the end of the zone
 **Parameters:**
 * text: string: text to append
 
+### textEditor:bind (type, fromId, toId, handler)
+Bind an event
+
+**Parameters:**
+* type: integer: type of event
+* fromId: integer: minimum ID for which the event must be processed. This parameter can be totally omited.
+* toId: integer: maximum ID for which the event must be processed. This parameter can be totally omited.
+* handler: function: event function to call when the event occurrs. The function must always be the last parameter.
+
+**Returns:**
+* handler: an object that can be passed to unbind() in order to cancel the event
+
 ### textEditor:canCopy ()
 Checks if some text can be copied right now
 
@@ -1270,6 +1300,12 @@ Change the selection anchor and end points
 **Parameters:**
 * start: integer: selection start / anchor point (1-based, negatives counts from the end)
 * end: integer: selection end point (1-based, negatives counts from the end)
+
+### textEditor:unbind (handler)
+unbind an event previously bount with bind()
+
+**Parameters:**
+* handler: handler: event handler to unbind
 
 ### textEditor:writeText (text)
 Write some text at the current insertion point
