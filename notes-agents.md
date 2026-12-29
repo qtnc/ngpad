@@ -252,11 +252,11 @@ Conçue et implémentée le 2026-11-21. Buts : reprendre une conversation après
 - Extension définie à un seul endroit : `AGENT_CONVERSATION_EXT` (`.chat.json`) dans `AgentConversation.hpp`. Le filtre des boîtes de dialogue est construit à partir d'elle (`GetConversationFileFilter`, traduction `AgentConversationFilter` avec `{0}`).
 - JSON indenté (tabulations), `ordered_json` pour garder l'ordre des clés : `format` (`ngpad-agent-conversation`), `version` (1), `title` (titre personnalisé, vide sinon), `agent` (nom), `api`, `root`, `model`, `autoSaved`, `systemPrompt` (figé au premier message et réutilisé à l'ouverture depuis le 2026-12-11), `usage` (totaux de `/tokens`, `TokenUsage::ToJson`), `messages` (historique au format de l'API, tel quel), `transcript` (journal d'affichage).
 - Écriture par `.tmp` puis renommage (`WriteConversationFile`) : un plantage ne laisse jamais de fichier tronqué. Lecture : contrôle de `format`, `version`, `messages` (`ReadConversationFile`).
-- Pendant un échange, seuls les échanges terminés sont enregistrés : `AgentSession::GetMessages(true)` coupe à `exchangeStart`, `AgentEditor::GetTranscript(pendingStart)` aux entrées commencées avant l'échange en cours.
+- Pendant un échange, seuls les échanges terminés sont enregistrés : `AgentSession::GetMessages(true)` coupe à `exchangeStart`, `AgentTranscript::GetCompletedEntries()` aux entrées qui précèdent l'échange en cours.
 
-### Journal d'affichage (`AgentEditor::transcript`)
-- Chaque écriture dans la zone de texte ajoute une entrée `{kind, text, stats?}` : `prompt` (texte envoyé, y compris les commandes), `answer` (+ ligne de tokens dans `stats`), `error`, `info` (sorties de commandes), `tool`. `transcriptStarts` garde la position de début de chaque entrée (non enregistrée), pour que `TruncateFrom` (`/undo`, `/retry`) retire aussi les entrées.
-- `AgentEditor::Restore` rejoue le journal avec les mêmes fonctions d'écriture, ce qui reconstruit aussi les repères de navigation (`messageMarks`) et `exchangeStarts` (début de l'en-tête du prompt qui précède chaque `answer`, comme dans `SendPrompt`). Fichier sans `transcript` (écrit à la main) : affichage reconstruit à partir des messages (`user` et réponses sans appels d'outils seulement).
+### Journal d'affichage (`AgentTranscript`, séparé d'`AgentEditor` le 2026-12-29)
+- `AgentDialog::AddEntry` ajoute une entrée au journal et la fait afficher (`AgentEditor::ShowEntry`) : `{kind, text, stats?}` : `prompt` (texte envoyé, y compris les commandes), `answer` (+ ligne de tokens dans `stats`), `error`, `info` (sorties de commandes), `tool`. Le journal désigne les entrées par leur numéro et retient les échanges (`exchangeStarts`, `pendingStart`). Seul `AgentEditor` connaît les positions dans le texte (`entryStarts`, `messageMarks`), pour `TruncateFrom` (`/undo`, `/retry`) et la navigation.
+- À l'ouverture, `AgentTranscript::Restore` relit les entrées et retrouve les échanges (dernier prompt avant chaque `answer`), puis `AgentEditor::ShowTranscript` les affiche avec les mêmes fonctions d'écriture, ce qui reconstruit aussi les repères de navigation. Fichier sans `transcript` (écrit à la main) : affichage reconstruit à partir des messages (`user` et réponses sans appels d'outils seulement).
 - Non restauré, volontairement : autorisations de session, variables Lua de `run_lua`.
 
 ### Fichier courant et sauvegarde automatique (`AgentDialog`)
@@ -385,7 +385,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, pas commencée. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étape 1 faite. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
@@ -465,7 +465,7 @@ Discutée le 2026-12-29, pas commencée. Remplace les points « à préciser » 
 
 ### Étapes
 Chacune compile et se teste seule :
-1. `AgentTranscript` : journal séparé des positions, sans changement visible.
+1. **Fait le 2026-12-29.** `AgentTranscript` : journal séparé des positions, sans changement visible. L'export Markdown / texte part encore du contrôle ; à construire depuis le journal à l'étape 3, quand `AgentEditor` disparaît.
 2. Téléchargement de md4c 0.6.0, règle `.c` dans le makefile, conversion filtrée ; essais hors application, dont liens `javascript:`, HTML brut et images.
 3. Nouvelle fenêtre avec `AgentWebView` (Edge), prompt séparé, boutons, raccourcis, focus. **À écouter avec NVDA et JAWS avant de continuer.**
 4. Moteur IE quand WebView2 manque.

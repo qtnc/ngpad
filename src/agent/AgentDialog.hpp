@@ -2,6 +2,7 @@
 #define _____AGENT_DIALOG_HPP
 #include "../common/wxUtils.hpp"
 #include "nlohmann/json.hpp"
+#include "AgentTranscript.hpp"
 #include<memory>
 #include<vector>
 
@@ -9,13 +10,14 @@ class AgentDialog: public wxDialog {
 private:
 struct AgentEditor* editor = nullptr;
 std::unique_ptr<struct AgentSession> session;
-std::vector<long> exchangeStarts;
-long pendingStart = -1; // Start of the exchange in progress in the editor, -1 if none
+AgentTranscript transcript;
 wxString defaultTitle, customTitle;
 wxString filePath; // File where the conversation is saved, empty if not saved yet
 bool autoFile = false; // filePath was created by the automatic save, in the conversations directory
 bool autoSaveErrorShown = false;
 
+// Add an entry to the journal and show it
+void AddEntry (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString);
 nlohmann::ordered_json BuildConversationData ();
 bool WriteConversation (const wxString& path, bool automatic, wxString& error);
 bool ExportText (const wxString& path);

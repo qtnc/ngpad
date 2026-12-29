@@ -171,8 +171,14 @@ if (m==current) text << " " << MSG("AgentCurrentModel");
 return text;
 }
 
+void AgentDialog::AddEntry (const std::string& kind, const wxString& text, const wxString& stats) {
+editor->ShowEntry(transcript.Add(kind, text, stats));
+}
+
 void AgentDialog::Send (const wxString& prompt) {
 if (!session) return;
+// Already shown in the editor, where it was typed
+transcript.Add("prompt", prompt);
 wxString text = prompt;
 text.Trim(true).Trim(false);
 if (text.StartsWith("/")) {
@@ -186,30 +192,28 @@ else SendPrompt(prompt);
 void AgentDialog::SendPrompt (const wxString& prompt) {
 auto& app = wxGetApp();
 wxString name = U(session->GetConfig().name);
-long exchangeStart = editor->GetCurrentMessageStart();
-pendingStart = exchangeStart;
+transcript.BeginExchange();
 auto onToolCall = [this](const std::string& toolName, const nlohmann::json& args, const ToolResult& result){
-editor->WriteToolCall(FormatToolCall(toolName, args, result));
+AddEntry("tool", FormatToolCall(toolName, args, result));
 wxGetApp().SayText(U(format(GetTranslation("AgentToolCallSay"), toolName)));
 };
-bool sent = session->Send(prompt, [this, name, exchangeStart](bool success, const wxString& text){
+bool sent = session->Send(prompt, [this, name](bool success, const wxString& text){
 auto& app = wxGetApp();
-pendingStart = -1;
+transcript.EndExchange(success);
 if (success) {
-exchangeStarts.push_back(exchangeStart);
-editor->WriteAnswer(text, FormatTokenUsage(session->GetLastUsage()));
+AddEntry("answer", text, FormatTokenUsage(session->GetLastUsage()));
 app.SayText(U(format(GetTranslation("AgentAnswerReceived"), U(name))));
 }
 else {
-editor->WriteError(text);
+AddEntry("error", text);
 app.SayText(name + ": " + text);
 }
 AutoSave();
 }, onToolCall);
 if (sent) app.SayText(MSG("AgentThinking"));
 else {
-pendingStart = -1;
-editor->WriteError(MSG("AgentSendFailed"));
+transcript.EndExchange(false);
+AddEntry("error", MSG("AgentSendFailed"));
 }}
 
 void AgentDialog::ExecuteCommand (const wxString& name, const wxString& arg) {
@@ -229,18 +233,18 @@ else if (name=="save") SaveConversation();
 else if (name=="title") {
 SetCustomTitle(arg);
 wxString msg = U(format(GetTranslation("AgentTitleChanged"), U(GetTitle())));
-editor->WriteInfo(msg);
+AddEntry("info", msg);
 app.SayText(msg);
 }
 else if (name=="tokens") {
 wxString text = FormatTotalTokenUsage(session->GetTotalUsage());
-editor->WriteInfo(text);
+AddEntry("info", text);
 app.SayText(text.BeforeFirst('\n'));
 }
-else if (name=="help") editor->WriteInfo(MSG("AgentHelp"));
+else if (name=="help") AddEntry("info", MSG("AgentHelp"));
 else {
 wxString msg = U(format(GetTranslation("AgentUnknownCommand"), U(name)));
-editor->WriteInfo(msg);
+AddEntry("info", msg);
 app.SayText(msg);
 }
 // The output of the command is part of the conversation; after /clear, nothing is saved until the next successful exchange
@@ -263,7 +267,7 @@ std::string list;
 for (auto& l: levels) list += (list.empty()? "" : ", ") + l;
 msg += "\n" + U(format(GetTranslation("AgentEffortLevels"), list));
 }
-editor->WriteInfo(msg);
+AddEntry("info", msg);
 wxGetApp().SayText(msg.BeforeFirst('\n'));
 }
 
@@ -276,10 +280,10 @@ SetTitle(customTitle.empty()? defaultTitle : customTitle);
 void AgentDialog::ShowModelList () {
 bool started = session->ListModels([this](bool success, const std::vector<std::string>& models, const wxString& error){
 wxString text = success? FormatModelList(models, session->GetModel()) : MSG("AIError") + " " + error;
-editor->WriteInfo(text);
+AddEntry("info", text);
 wxGetApp().SayText(success? U(format(GetTranslation("AgentModelCount"), models.size())) : error);
 });
-if (!started) editor->WriteInfo(MSG("AgentSendFailed"));
+if (!started) AddEntry("info", MSG("AgentSendFailed"));
 }
 
 void AgentDialog::ChangeModel (const wxString& name) {
@@ -292,11 +296,11 @@ session->SetModel(wanted);
 text = MSG("AgentModelOK");
 }
 else text = MSG("AgentModelNotFound") + "\n" + FormatModelList(models, session->GetModel());
-editor->WriteInfo(text);
+AddEntry("info", text);
 wxGetApp().SayText(text.BeforeFirst('\n'));
 AutoSave();
 });
-if (!started) editor->WriteInfo(MSG("AgentSendFailed"));
+if (!started) AddEntry("info", MSG("AgentSendFailed"));
 }
 
 void AgentDialog::ShowModelDialog () {
@@ -332,14 +336,13 @@ AutoSave();
 
 void AgentDialog::UndoLastExchange (bool retry) {
 wxString prompt;
-if (exchangeStarts.empty() || !session->UndoLastExchange(&prompt)) {
-editor->WriteInfo(MSG("AgentNothingToUndo"));
+if (!transcript.HasExchange() || !session->UndoLastExchange(&prompt)) {
+AddEntry("info", MSG("AgentNothingToUndo"));
 wxGetApp().SayText(MSG("AgentNothingToUndo"));
 return;
 }
 // Removes the last exchange and everything written after it, including this command
-editor->TruncateFrom(exchangeStarts.back());
-exchangeStarts.pop_back();
+editor->TruncateFrom(transcript.RemoveLastExchange());
 if (retry) {
 editor->WriteText(prompt);
 editor->OnShiftEnter();
@@ -365,7 +368,7 @@ data["autoSaved"] = autoFile;
 data["systemPrompt"] = session->GetSystemPrompt();
 data["usage"] = ordered_json(session->GetTotalUsage().ToJson());
 data["messages"] = ordered_json(session->GetMessages(true));
-data["transcript"] = ordered_json(editor->GetTranscript(pendingStart));
+data["transcript"] = ordered_json(transcript.GetCompletedEntries());
 return data;
 }
 
@@ -469,9 +472,8 @@ if (!session->Restore(data["messages"], TokenUsage::FromJson(data.value("usage",
 std::string model = data.contains("model") && data["model"].is_string()? data["model"].get<std::string>() : "";
 if (!model.empty()) session->SetModel(model);
 if (data.contains("effort") && data["effort"].is_string()) session->SetEffort(data["effort"].get<std::string>());
-auto transcript = data.contains("transcript") && data["transcript"].is_array()? data["transcript"] : BuildTranscriptFromMessages(data["messages"]);
-editor->Restore(transcript, exchangeStarts);
-pendingStart = -1;
+transcript.Restore(data.contains("transcript") && data["transcript"].is_array()? data["transcript"] : BuildTranscriptFromMessages(data["messages"]));
+editor->ShowTranscript(transcript.GetEntries());
 SetCustomTitle(U(data.contains("title") && data["title"].is_string()? data["title"].get<std::string>() : ""));
 filePath = path;
 autoFile = data.value("autoSaved", false);
@@ -492,8 +494,7 @@ void AgentDialog::ClearAgent () {
 // A new conversation, saved in a new file; the previous one stays in its file
 if (session && editor) AutoSave();
 if (session) session->Clear();
-exchangeStarts.clear();
-pendingStart = -1;
+transcript.Clear();
 filePath.clear();
 autoFile = false;
 autoSaveErrorShown = false;
