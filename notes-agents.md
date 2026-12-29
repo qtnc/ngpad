@@ -285,7 +285,7 @@ Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Cha
 
 **Ordre décidé le 2026-12-29** (chaque étape dans un nouveau contexte séparé) :
 1. **5a** : `App::SayText` par notification UI Automation (petite étape indépendante). **Fait et validé le 2026-12-29** avec NVDA et JAWS.
-2. **5b** : plan détaillé de la refonte de la fenêtre d'agent avec la vue web Edge (discussion d'abord, pas de code avant validation).
+2. **5b** : plan détaillé de la refonte de la fenêtre d'agent avec la vue web Edge (discussion d'abord, pas de code avant validation). **Plan écrit le 2026-12-29** : section « Refonte de la fenêtre d'agent ».
 3. Refonte elle-même, selon ce plan. Le point 4 (images) sera replacé à ce moment-là.
 
 ### 1. Variables de conversation et `contextFiles`
@@ -351,8 +351,9 @@ Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Cha
 - À écouter ensuite, avec JAWS et NVDA : fenêtre d'agent (départ, outils, réponse après Maj+Entrée), console Lua et commandes, éditeur (`TextEditor.cpp`, `TextView.cpp`), script Lua avec et sans `interrupt`.
 
 ### 5b. Vue web pour les messages
-- **Décidé** : moteur Edge (WebView2) seulement, IE écarté. À préciser dans le plan :
-  - repli sur le `wxTextCtrl` actuel si WebView2 manque (proposé, pas encore validé) ;
+Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit garde les essais et les raisons.
+- **Décidé** : moteur Edge (WebView2) ; IE seulement quand WebView2 manque (révisé le 2026-12-29, il était d'abord écarté). À préciser dans le plan :
+  - WebView2 absent : vue web IE, pas de contrôle texte de remplacement (décidé le 2026-12-29) ;
   - emplacement et distribution de `WebView2Loader.dll`, et effet voulu ou non sur `WebViewDialog` ;
   - relais des raccourcis depuis la page (accélérateurs, Alt+lettre, Maj+Échap...), sortie par Tab, F6 ;
   - sécurité : le contenu vient du modèle (HTML brut désactivé dans md4c, pas de scripts ni d'images distantes, liens ouverts dans le navigateur) ;
@@ -381,6 +382,102 @@ Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Cha
 - Rendu : Markdown → HTML côté C++ avec **md4c** (petit, MIT, CommonMark + tableaux GFM) plutôt qu'une bibliothèque JS.
 - Le `transcript` garde la source : enregistrement et export `.md` inchangés ; `/undo` / `/retry` = retrait de nœuds DOM ; navigation entre messages = un titre par message (touche H en mode navigation) ; commande « copier en Markdown ».
 - Étape intermédiaire possible : garder le `wxTextCtrl` et ajouter « afficher ce message en HTML » dans le `WebViewDialog` existant.
+
+## Refonte de la fenêtre d'agent (plan du 2026-12-29)
+
+Discutée le 2026-12-29, pas commencée. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+
+### Disposition
+- À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
+- Ordre de Tab : liste, page, prompt, boutons. F6 / Shift+F6 : liste, page, prompt. Focus dans le prompt à l'ouverture et après un envoi. Un raccourci masque la liste (état gardé dans la configuration) **(proposé)**.
+- Boutons **(proposé)** : Envoyer, Arrêter, Menu (contenu de l'actuel menu contextuel). Envoyer et Arrêter sont distincts : un bouton qui change de nom sous le focus est déroutant avec un lecteur d'écran. Ne pas laisser le focus sur un bouton qu'on désactive. « Joindre » viendra avec les images (point 4).
+- Shift+Entrée envoie, Entrée insère une ligne, Shift+Échap annule ; Échap seul ne fait rien. Le prompt reste modifiable pendant une requête, seul l'envoi est bloqué **(proposé)**.
+
+### Liste des conversations
+- Contenu : conversations dont la racine est celle de la fenêtre, tous agents confondus (réunion des `GetConversationsDir` de tous les agents configurés, sans doublon). Les fichiers enregistrés ailleurs s'ouvrent avec Ctrl+O, qui garde le sélecteur de fichiers.
+- Texte d'une ligne : titre personnalisé, sinon début du premier message, puis date ; agent s'il y en a plusieurs. Plus récente en premier.
+- **Les flèches ne chargent rien.** Entrée ouvre dans la fenêtre, Ctrl+Entrée dans une autre fenêtre (validé). F2 renomme, Suppr met à la corbeille après confirmation **(proposé)**.
+- Entrée :
+  - fonctionne aussi si l'agent est différent : la fenêtre recrée sa session (`AgentSession`) avec la configuration de cet agent. Aujourd'hui, `App::OpenAgentConversation` ouvre une nouvelle fenêtre dans ce cas ;
+  - refusée avec une annonce si l'agent travaille ; Ctrl+Entrée reste possible ;
+  - conversation déjà ouverte dans une autre fenêtre (`FindAgentByFile`) : cette fenêtre passe devant ;
+  - un prompt commencé n'est jamais perdu : il reste dans la zone de saisie **(proposé)**.
+- Les autorisations de session ne suivent pas : nouvelle session, nouvelles autorisations. À vérifier aussi quand l'agent est le même : aujourd'hui elles sont gardées, puisque la session est réutilisée.
+- Suppr sur la conversation affichée : refusée si l'agent travaille, sinon la fenêtre repart sur une conversation vide, sans que l'enregistrement automatique recrée le fichier.
+- Renommer une conversation ouverte dans une autre fenêtre passe par cette fenêtre, sinon elle écraserait le nouveau titre.
+- Mise à jour : après chaque enregistrement automatique, et quand la fenêtre redevient active (les autres fenêtres et programmes écrivent aussi). Garder la sélection ; ne pas reconstruire la liste si rien n'a changé (le lecteur d'écran relirait).
+- Lecture rapide : ne pas analyser les fichiers en entier (l'un des deux fichiers actuels fait 230 Ko, dont 31 Ko de prompt système). Écrire les métadonnées, avec le début du premier message (nouvelle clé `preview`), **avant** `systemPrompt`, et arrêter la lecture là. Anciens fichiers sans `preview` : lecture complète, gardée en mémoire selon la date du fichier. Un fichier illisible est ignoré, avec un `println`.
+
+### Stockage par projet ou global
+- Le choix existe déjà : `conversationsDir`, par agent ou dans `defaults` (l'agent l'emporte, une chaîne vide = global). Relatif = dans le projet, par exemple `.agents/conversations`. Le défaut reste global. Pas de choix projet par projet.
+- À corriger :
+  - **racine relative** : `root` est absolue. Projet déplacé : la racine est redemandée pour chaque conversation ; projet copié : l'agent travaille dans l'**ancien** dossier s'il existe encore. Quand le fichier est sous la racine, écrire aussi `rootRelative` (du dossier du fichier vers la racine, avec `/`), prioritaire à l'ouverture si le dossier existe. Le filtre de la liste utilise la racine ainsi calculée ;
+  - anciens fichiers placés dans le projet, sans `rootRelative` : si le dossier de la conversation est celui de la fenêtre, prendre la racine de la fenêtre ;
+  - **outils** : exclure le dossier des conversations de `list_files`, `search_files` et `replace_in_files` (chemin complet, pas seulement le nom). `conversationsDir: "."` place les fichiers à la racine : exclure alors `*.chat.json`.
+- Limite connue : le prompt système figé peut contenir l'ancien chemin (`${root}`, chemins autorisés).
+- Documentation : ces fichiers contiennent des résultats d'outils (extraits de fichiers, sorties de commandes) et le prompt système avec `${env:}` / `${file:}` remplacés. À savoir avant de les mettre dans git. NGPad n'ajoute rien à git ni à `.gitignore`.
+
+### Journal séparé de l'affichage
+- Nouvelle classe `AgentTranscript` : les entrées `{kind, text, stats?}` actuelles, sans position de texte. `/undo`, `/retry` et l'enregistrement pendant un échange utilisent des **numéros d'entrée** au lieu de positions (`exchangeStarts`, `pendingStart`, `transcriptStarts`, `messageMarks`).
+- `AgentWebView` affiche le journal : ajouter une entrée, retirer à partir d'une entrée, vider, donner le focus. Pas de version `wxTextCtrl` (décidé).
+- `AgentEditor` disparaît ; le prompt est un simple `wxTextCtrl`. Ctrl+Entrée (saut rapide sur le texte sous le curseur) disparaît avec lui ; à remplacer plus tard par des liens vers les fichiers dans la page.
+- Format de fichier : `version` reste à 1, car les clés ajoutées sont facultatives. Les anciens fichiers restent lisibles.
+- Export Markdown / texte (Ctrl+Shift+S) : construit depuis le journal, et non depuis le contrôle.
+
+### Vue web
+- `WebView2Loader.dll` reste dans `webview2/`, chargé par chemin complet comme dans le test ; à ajouter à `z.bat` (qui ne prend que les DLL de la racine), avec sa licence.
+- Une fois chargé, il ferait passer `WebViewDialog` (`webViewBox` en Lua) d'IE à Edge, puisque ce dialogue utilise le moteur par défaut : y demander explicitement IE.
+- Données d'Edge : wx utilise par défaut `GetUserLocalDataDir()`. À décider pour une application portable (`SetDataPath`).
+- Page chargée une seule fois par `SetPage`, puis modifiée par `RunScriptAsync` (jamais `SetPage` ensuite, qui ramène en haut). Rien n'est envoyé avant le message `ready` de la page : garder une file d'attente. Textes passés par JSON.
+- Un titre `h2` par message (navigation avec H) ; les titres du modèle sont décalés pour rester sous ce niveau. Ctrl+Haut / Ctrl+Bas passent d'un message à l'autre **(proposé)**. Outils : une ligne par appel, comme aujourd'hui.
+- Raccourcis : la page les signale par `postMessage`, C++ décide. À relayer : F6, Tab aux extrémités, Shift+Échap, Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+M, Ctrl+Shift+L, Alt+lettre des boutons. Une seule table de raccourcis, partagée avec les accélérateurs de la fenêtre. Désactiver ceux du navigateur (`EnableBrowserAcceleratorKeys`), en vérifiant que copier et tout sélectionner marchent encore.
+- `AcceleratorKeyPressed` serait plus direct, mais il est sur le contrôleur, et `GetNativeBackend` ne donne que `ICoreWebView2`.
+- Menu contextuel d'Edge désactivé ; Shift+F10 / touche Menu ouvre le nôtre, avec « Copier le message en Markdown » **(proposé)**.
+- Repris du test : redonner le focus quand la fenêtre hôte l'a déjà, `CallAfter` pour toute commande reçue de la page.
+
+### Edge absent : IE
+- Décidé : si WebView2 (runtime ou `WebView2Loader.dll`) manque, la même fenêtre utilise le moteur IE. Aucune option de configuration.
+- Limite connue : avec JAWS, rien n'était lisible avant un clic dans la page. `WebViewDialog::DoMagicClick` simule déjà ce clic (déplace la souris) : à essayer ici, à la première entrée dans la page.
+- Différences, reprises du test :
+  - pas de `postMessage` : la page navigue vers `ngpad:commande`, refusée côté C++ ;
+  - `RunScript` synchrone au lieu de `RunScriptAsync` ;
+  - les accélérateurs de la fenêtre fonctionnent depuis la page, sans relais ;
+  - focus à donner directement à la fenêtre `Internet Explorer_Server` ;
+  - appeler `WebViewDialog::initialize()` (mode IE11) avant la création.
+- Le script de la page doit rester en JavaScript ES5, sans fonction propre à Edge non testée.
+- IE ignore la politique CSP : le filtrage côté C++ doit donc suffire à lui seul, la CSP n'est qu'une protection de plus sous Edge.
+- À tester en empêchant le chargement de `WebView2Loader.dll`.
+
+### Markdown et sécurité
+- **md4c** : `md4c.c`, `md4c-html.c`, `entity.c` et leurs en-têtes, dans `src/md4c/`, avec la licence. Version **0.6.0** (étiquette `v0.6.0`, dernière version publiée au 2026-12-29), téléchargée par Claude à l'étape 2 depuis https://github.com/mity/md4c, pas la branche `master`. Le makefile ne compile que des `.cpp` : ajouter une règle pour les `.c`. Compilation à essayer. Vérifier dans cette version les options utilisées, relevées dans `master`.
+- Options : tableaux, texte barré, cases à cocher, liens automatiques, et `MD_FLAG_NOHTML`. Vérifier le résultat des blocs de code avec tabulations et lignes vides.
+- Le contenu vient du modèle, donc non fiable. md4c ne filtre ni les liens ni les images :
+  - liens : `http`, `https` et `mailto` seulement, ouverts dans le navigateur ; tout le reste devient du texte. Toute navigation de la page est refusée ;
+  - images : jamais chargées, remplacées par leur texte et un lien (une image distante peut exfiltrer des données) ;
+  - politique CSP dans la page (Edge seulement) : aucun accès réseau, seul notre script est autorisé (nonce) ;
+  - les messages de la page sont limités à une liste fixe de commandes ;
+  - seules les réponses passent par md4c ; prompts, outils, erreurs et informations sont échappés comme du texte.
+
+### Streaming (étape séparée, après la refonte) (proposé)
+- `wxWebRequest::Storage_None` et `wxEVT_WEBREQUEST_DATA` donnent les données au fur et à mesure ; `WebRequester` ne gère que les changements d'état. Lire les événements SSE, reconstruire les appels d'outils morceau par morceau, garder tous les champs de l'assistant, demander `usage`.
+- md4c n'est pas incrémental : reconvertir la réponse en cours à intervalles réguliers, en ne remplaçant que ce message.
+- Option pour le désactiver ; annoncer le début et la fin, pas chaque morceau ; vérifier la position de lecture avec NVDA et JAWS.
+
+### Étapes
+Chacune compile et se teste seule :
+1. `AgentTranscript` : journal séparé des positions, sans changement visible.
+2. Téléchargement de md4c 0.6.0, règle `.c` dans le makefile, conversion filtrée ; essais hors application, dont liens `javascript:`, HTML brut et images.
+3. Nouvelle fenêtre avec `AgentWebView` (Edge), prompt séparé, boutons, raccourcis, focus. **À écouter avec NVDA et JAWS avant de continuer.**
+4. Moteur IE quand WebView2 manque.
+5. Stockage : `rootRelative`, `preview`, exclusion du dossier dans les outils.
+6. Liste des conversations, changement d'agent dans la fenêtre, renommer, supprimer.
+7. Documentation (`doc/agents.md`), traductions, `z.bat`.
+8. Ensuite, séparément : streaming, puis images jointes (point 4) avec le bouton « Joindre ».
+
+### À décider
+- Emplacement des données d'Edge.
+- Raccourci pour masquer la liste.
+- Faut-il ignorer `conversations/` dans le `.gitignore` de ce dépôt ? Il n'y est pas aujourd'hui.
 
 ## Architecture
 
