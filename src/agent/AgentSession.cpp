@@ -1,4 +1,5 @@
 #include "AgentSession.hpp"
+#include "AgentConversation.hpp"
 #include "../app/App.hpp"
 #include "../app/WebRequester.hpp"
 #include "../common/println.hpp"
@@ -416,6 +417,7 @@ context.grants = grants;
 context.shell = config.shell;
 context.allowedCommands = config.allowedCommands;
 context.SetAllowedPaths(config.readablePaths, config.writablePaths);
+context.conversationsDir = GetConversationsDir(config, root);
 context.cancelled = cancelled;
 context.luaEnv = luaEnv;
 // Tools and permissions are found here, on the main thread, from the configuration; null tool: unknown tool.

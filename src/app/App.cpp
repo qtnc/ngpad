@@ -439,7 +439,7 @@ if (dlg && !dlg->IsBeingDeleted() && !dlg->GetFilePath().empty() && fn.SameAs(wx
 return nullptr;
 }
 
-void App::OpenAgentConversation (const wxString& path, AgentDialog* current) {
+void App::OpenAgentConversation (const wxString& path, AgentDialog* current, const wxString& workspace) {
 wxWindow* parent = current? static_cast<wxWindow*>(current) : GetTopWindow();
 // Already open: two windows saving in the same file would overwrite each other
 if (auto dlg = FindAgentByFile(path)) {
@@ -452,18 +452,17 @@ if (!ReadConversationFile(path, data, error)) {
 wxMessageBox(error, MSG("Error"), wxICON_ERROR | wxOK, parent);
 return;
 }
-wxString root = U(data.value("root", ""));
-if (!root.empty()) root = wxFileName::DirName(root).GetPath(wxPATH_GET_VOLUME | wxPATH_NO_SEPARATOR);
+std::vector<AgentConfig> configs;
+if (!AgentConfig::LoadAll(configs, error)) {
+wxMessageBox(error, MSG("Error"), wxICON_ERROR | wxOK, parent);
+return;
+}
+wxString root = GetConversationRoot(ConversationInfo::FromJson(data), path, current? current->GetRoot() : workspace, configs);
 if (root.empty() || !wxDirExists(root)) {
 if (wxYES!=wxMessageBox(U(format(GetTranslation("AgentConversationRootMissing"), U(root))), MSG("ChooseAgentTitle"), wxYES_NO | wxICON_QUESTION, parent)) return;
 wxDirDialog dlg(parent, MSG("ChooseAgentRootDir"), wxGetCwd(), wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
 if (wxID_OK!=dlg.ShowModal()) return;
 root = dlg.GetPath();
-}
-std::vector<AgentConfig> configs;
-if (!AgentConfig::LoadAll(configs, error)) {
-wxMessageBox(error, MSG("Error"), wxICON_ERROR | wxOK, parent);
-return;
 }
 std::string agentName = data.value("agent", "");
 int selection = -1;
@@ -501,7 +500,7 @@ if (AgentConfig::LoadAll(configs, error)) dir = GetConversationsDir(configs[0], 
 if (!wxDirExists(dir)) dir = wxEmptyString;
 wxFileDialog fd(GetTopWindow(), MSG("AgentOpenConversation"), dir, wxEmptyString, GetConversationFileFilter(), wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 if (wxID_OK!=fd.ShowModal()) return;
-OpenAgentConversation(fd.GetPath());
+OpenAgentConversation(fd.GetPath(), nullptr, root);
 }
 
 AgentDialog* App::CreateAgent (const AgentConfig& config, const wxString& root) {

@@ -250,7 +250,7 @@ Conçue et implémentée le 2026-11-21. Buts : reprendre une conversation après
 
 ### Format (`AgentConversation.*`)
 - Extension définie à un seul endroit : `AGENT_CONVERSATION_EXT` (`.chat.json`) dans `AgentConversation.hpp`. Le filtre des boîtes de dialogue est construit à partir d'elle (`GetConversationFileFilter`, traduction `AgentConversationFilter` avec `{0}`).
-- JSON indenté (tabulations), `ordered_json` pour garder l'ordre des clés : `format` (`ngpad-agent-conversation`), `version` (1), `title` (titre personnalisé, vide sinon), `agent` (nom), `api`, `root`, `model`, `autoSaved`, `systemPrompt` (figé au premier message et réutilisé à l'ouverture depuis le 2026-12-11), `usage` (totaux de `/tokens`, `TokenUsage::ToJson`), `messages` (historique au format de l'API, tel quel), `transcript` (journal d'affichage).
+- JSON indenté (tabulations), `ordered_json` pour garder l'ordre des clés : `format` (`ngpad-agent-conversation`), `version` (1), `title` (titre personnalisé, vide sinon), `preview` (début du premier message, une ligne, 200 octets au plus), `agent` (nom), `api`, `root`, `rootRelative` (seulement si le fichier est sous la racine), `model`, `autoSaved`, `systemPrompt` (figé au premier message et réutilisé à l'ouverture depuis le 2026-12-11), `usage` (totaux de `/tokens`, `TokenUsage::ToJson`), `messages` (historique au format de l'API, tel quel), `transcript` (journal d'affichage).
 - Écriture par `.tmp` puis renommage (`WriteConversationFile`) : un plantage ne laisse jamais de fichier tronqué. Lecture : contrôle de `format`, `version`, `messages` (`ReadConversationFile`).
 - Pendant un échange, seuls les échanges terminés sont enregistrés : `AgentSession::GetMessages(true)` coupe à `exchangeStart`, `AgentTranscript::GetCompletedEntries()` aux entrées qui précèdent l'échange en cours.
 
@@ -270,7 +270,7 @@ Conçue et implémentée le 2026-11-21. Buts : reprendre une conversation après
 ### Ouverture (`App::OpenAgentConversation`)
 - Ctrl+O dans le dialogue (refusé pendant une requête) ou Shift+F11 / Outils > Ouvrir une conversation d'agent (répertoire proposé : celui du premier agent, pour la racine du document actif).
 - Fichier déjà ouvert dans une fenêtre (`FindAgentByFile`) → cette fenêtre est affichée (deux fenêtres écraseraient le même fichier).
-- Toujours ouvert dans la racine du fichier, pas celle du document actif. Racine inexistante → proposition d'en choisir une autre. Agent introuvable par son nom → choix d'un agent.
+- Toujours ouvert dans la racine de la conversation (`GetConversationRoot` : `rootRelative`, sinon `root` ; cas des anciens fichiers à l'étape 5 de la refonte), pas celle du document actif. Racine inexistante → proposition d'en choisir une autre. Agent introuvable par son nom → choix d'un agent.
 - Depuis Ctrl+O : même agent et même racine que le dialogue → remplace sa conversation (la conversation courante est enregistrée d'abord) ; sinon nouvelle fenêtre.
 - Le modèle enregistré est rétabli tel quel (pas de vérification auprès du serveur).
 
@@ -385,7 +385,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étapes 1 à 4 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 à 5 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
@@ -497,7 +497,12 @@ Chacune compile et se teste seule :
      - Edge n'accepte que des adresses complètes : `CompleteURL` ajoute `http://` ou transforme un chemin de fichier en `file:`, comme IE le faisait.
      - Limite d'Edge : le HTML donné directement ne peut pas dépasser 2 Mo.
    - **Plantage de wx corrigé** : détruire une vue Edge pendant sa création (fenêtre fermée aussitôt ouverte) plantait. `WebViewDialog::DestroyWebView` la garde dans une fenêtre cachée jusqu'à la fin de sa création.
-5. Stockage : `rootRelative`, `preview`, exclusion du dossier dans les outils.
+5. **Fait le 2026-12-29, pas encore essayé par l'utilisateur.** Stockage : `rootRelative`, `preview`, exclusion du dossier dans les outils.
+   - Racine à l'ouverture (`GetConversationRoot`, à utiliser aussi pour le filtre de la liste) : `rootRelative` si le dossier existe ; sinon, pour un ancien fichier (sans `preview`), la racine de la fenêtre si le fichier est dans le `conversationsDir` **relatif** d'un des agents pour cette racine ; sinon `root`. Le dossier global et les chemins absolus sont exclus de cette règle : ils mélangent les projets, même quand ils se trouvent sous la racine de la fenêtre (cas de ce dépôt). Avec Shift+F11, il n'y a pas de fenêtre : la racine du document actif est utilisée.
+   - Limite : déplacer à la main un fichier de conversation dans un autre dossier change la racine calculée, puisque `rootRelative` part du dossier du fichier.
+   - `ReadConversationInfo` : lecture SAX, arrêt à `systemPrompt` ou au premier objet ou tableau. Donc **toute nouvelle métadonnée doit être une valeur simple, écrite avant `systemPrompt`**. Résultat gardé en mémoire selon la date du fichier, y compris pour un fichier invalide (un seul `println`). Pas encore appelée par l'interface : ce sera l'étape 6. Fil principal seulement.
+   - Outils (`ToolContext::IsConversationPath`) : le dossier est refusé même s'il est donné explicitement, avec un message au modèle ; `read_file`, `edit_file` et les commandes ne sont pas concernés. Si le dossier contient la racine (`"."`, `".."`), seuls les `*.chat.json` sont exclus. Seul le dossier de l'agent en cours est exclu, pas celui d'un autre agent qui aurait un autre `conversationsDir`.
+   - **Défaut corrigé dans `MakeAbsolutePath`** : un `.` ou `..` final restait dans le chemin. `list_files` avec `..` listait donc le dossier parent de la racine sans demander, et `.` aurait contourné l'exclusion.
 6. Liste des conversations, changement d'agent dans la fenêtre, renommer, supprimer.
 7. Documentation (`doc/agents.md`), traductions, `z.bat`.
 8. Ensuite, séparément : streaming, puis images jointes (point 4) avec le bouton « Joindre ».

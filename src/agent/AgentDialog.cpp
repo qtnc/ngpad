@@ -433,24 +433,29 @@ if (retry) Send(prompt);
 else wxGetApp().SayText(MSG("AgentUndone"));
 }
 
-nlohmann::ordered_json AgentDialog::BuildConversationData () {
+nlohmann::ordered_json AgentDialog::BuildConversationData (const wxString& path) {
 using ordered_json = nlohmann::ordered_json;
 auto& config = session->GetConfig();
 // While an exchange is in progress, only the completed exchanges are saved
+auto messages = session->GetMessages(true);
 ordered_json data = ordered_json::object();
+// Metadata: simple values only, all before systemPrompt, because ReadConversationInfo stops there
 data["format"] = AGENT_CONVERSATION_FORMAT;
 data["version"] = AGENT_CONVERSATION_VERSION;
 data["title"] = U(customTitle);
+data["preview"] = MakeConversationPreview(messages);
 data["agent"] = config.name;
 data["api"] = config.api;
 data["root"] = U(GetRoot());
+wxString rootRelative = GetRootRelative(path, GetRoot());
+if (!rootRelative.empty()) data["rootRelative"] = U(rootRelative);
 data["model"] = session->GetModel();
 data["effort"] = session->GetEffort();
 data["autoSaved"] = autoFile;
 // Computed at the first request of the conversation, and reused as is when the conversation is opened again
 data["systemPrompt"] = session->GetSystemPrompt();
 data["usage"] = ordered_json(session->GetTotalUsage().ToJson());
-data["messages"] = ordered_json(session->GetMessages(true));
+data["messages"] = ordered_json(messages);
 data["transcript"] = ordered_json(transcript.GetCompletedEntries());
 return data;
 }
@@ -458,7 +463,7 @@ return data;
 bool AgentDialog::WriteConversation (const wxString& path, bool automatic, wxString& error) {
 bool previous = autoFile;
 autoFile = automatic;
-auto data = BuildConversationData();
+auto data = BuildConversationData(path);
 autoFile = previous;
 return WriteConversationFile(path, data, error);
 }

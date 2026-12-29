@@ -1,4 +1,5 @@
 #include "AgentTools.hpp"
+#include "AgentConversation.hpp"
 #include "../app/App.hpp"
 #include "../text/TextDocument.hpp"
 #include "../text/FindReplaceDialog.hpp"
@@ -59,7 +60,8 @@ else {
 while (p.StartsWith("/")) p.Remove(0, 1);
 full = rootDir + p;
 }
-wxFileName fn(full);
+// As a directory, even for a file: otherwise "." and ".." at the end are taken as file names and stay in the path, which could then leave the root
+wxFileName fn = wxFileName::DirName(full);
 fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
 wxString absPath = fn.GetFullPath();
 while (absPath.size()>1 && absPath.EndsWith(wxFILE_SEP_PATH)) absPath.RemoveLast();
@@ -173,6 +175,13 @@ for (auto& e: excludedExtensions) if (e.IsSameAs(ext, false)) return true;
 return false;
 }
 
+bool ToolContext::IsConversationPath (const wxString& absPath) const {
+if (conversationsDir.empty()) return false;
+wxString dir = ToSlashes(conversationsDir);
+if (!IsUnder(ToSlashes(absPath), dir)) return false;
+return !IsUnder(ToSlashes(MakeAbsolutePath(rootDir, rootDir)), dir) || HasConversationExtension(absPath);
+}
+
 ToolConfirmation ToolContext::Confirm (const wxString& message, bool denyByDefault, const wxString& details, GrantKind grant, const wxString& grantValue) const {
 ConfirmRequest request { message, details, denyByDefault, grant, grantValue };
 if (outsideWorkspace) {
@@ -281,7 +290,8 @@ wxString name;
 bool cont = d.GetFirst(&name, wxEmptyString, wxDIR_FILES | wxDIR_DIRS | wxDIR_HIDDEN);
 while (cont) {
 wxString path = dir + name;
-if (wxDirExists(path)) {
+if (context.IsConversationPath(path)) {} // Skipped
+else if (wxDirExists(path)) {
 if (!context.IsIgnoredDir(name)) {
 dirs.push_back(path);
 if (recursive) ListDir(path, true, context, dirs, files);
@@ -412,6 +422,10 @@ static bool SelectFiles (const std::string& path, bool recursive, bool includeDi
 std::string dirPart, mask;
 SplitPattern(path, dirPart, mask);
 if (!context.ResolvePath(dirPart, sel.base, error, access)) return false;
+if (context.IsConversationPath(sel.base)) {
+error = format("{} contains saved conversations with the agent, which are excluded from this tool.", dirPart);
+return false;
+}
 if (mask.empty()) {
 if (wxFileExists(sel.base)) {
 sel.singleFile = sel.base;

@@ -57,6 +57,7 @@ std::string shell;
 std::vector<std::string> allowedCommands;
 std::vector<AllowedPath> readablePaths, writablePaths;
 std::vector<wxString> ignoredDirs, excludedExtensions;
+wxString conversationsDir; // Absolute directory of the saved conversations of the agent, see IsConversationPath
 ConfirmCallback confirm;
 ToolPermission permission = ToolPermission::Ask; // Effective permission of the tool being executed: Allow skips confirmations
 std::shared_ptr<std::atomic<bool>> cancelled;
@@ -78,6 +79,9 @@ bool IsInWorkspace (const wxString& absPath) const;
 std::string GetRelativePath (const wxString& absPath, bool isDir = false) const;
 bool IsIgnoredDir (const wxString& name) const;
 bool IsExcludedFile (const wxString& name) const;
+// Saved conversations are excluded from list_files, search_files and replace_in_files: their directory with all its content,
+// or only the conversation files if this directory contains the workspace (e.g. "." in conversationsDir)
+bool IsConversationPath (const wxString& absPath) const;
 bool IsCancelled () const { return cancelled && *cancelled; }
 // Ask the user on the main thread, unless the tool is allowed (by its permission or for the session). Returns Allow, Deny or Stop.
 // grant: what the user can allow for the session; Tool means the current tool, and grantValue is then ignored.

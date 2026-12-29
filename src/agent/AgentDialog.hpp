@@ -22,7 +22,8 @@ bool autoSaveErrorShown = false;
 
 // Add an entry to the journal and show it
 void AddEntry (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString);
-nlohmann::ordered_json BuildConversationData ();
+// path: file where the conversation will be written
+nlohmann::ordered_json BuildConversationData (const wxString& path);
 bool WriteConversation (const wxString& path, bool automatic, wxString& error);
 bool ExportText (const wxString& path);
 
