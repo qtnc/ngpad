@@ -29,15 +29,19 @@ EXECUTABLE=$(EXENAME)$(NAME_SUFFIX)$(EXT_EXE)
 OBJDIR=obj$(NAME_SUFFIX)/
 
 CXX=g++
+CC=gcc
 WINDRES=windres
 WINDRESFLAGS=-c 65001 $(addprefix -D,$(DEFINES)) -I"$(CPATH)" -DVERSION_MAJOR=$(VERSION_MAJOR) -DVERSION_MINOR=$(VERSION_MINOR) -DVERSION_BUILD_MAJOR=$(VERSION_BUILD_MAJOR) -DVERSION_BUILD_MINOR=$(VERSION_BUILD_MINOR)
 CXXFLAGS=-std=gnu++17 -Wextra -mthreads $(addprefix -D,$(DEFINES)) -DVERSION_MAJOR=$(VERSION_MAJOR) -DVERSION_MINOR=$(VERSION_MINOR) -DVERSION_BUILD_MAJOR=$(VERSION_BUILD_MAJOR) -DVERSION_BUILD_MINOR=$(VERSION_BUILD_MINOR) -DVERSION_STRING=\"$(VERSION_STRING)\"
+CFLAGS=-Wextra -mthreads $(addprefix -D,$(DEFINES))
 LDFLAGS=-L. -lpcre2-8 -lpcre2-16 -lwxbase33u$(NAME_SUFFIX) -lwxmsw33u$(NAME_SUFFIX)_core -lwxmsw33u$(NAME_SUFFIX)_aui -lwxbase33u$(NAME_SUFFIX)_xml -lwxbase33u$(NAME_SUFFIX)_net -lwxmsw33u$(NAME_SUFFIX)_webview -lwxmsw33u$(NAME_SUFFIX)_stc -lfmt -lole32 -loleaut32 -loleacc -llua -ltidy -mthreads -mwindows -Wl,--allow-multiple-definition
 
 SRCS=$(wildcard src/common/*.cpp) $(wildcard src/app/*.cpp) $(wildcard src/console/*.cpp) $(wildcard src/text/*.cpp) $(wildcard src/agent/*.cpp) $(wildcard src/lua/binding/*.cpp) $(wildcard src/lua/app/*.cpp)
+# Third-party code in C: md4c 0.6.0 (https://github.com/mity/md4c)
+CSRCS=$(wildcard src/md4c/*.c)
 RCSRCS=$(wildcard src/app/*.rc)
 MDSRCS=$(wildcard doc/*.md)
-OBJS=$(addprefix $(OBJDIR),$(SRCS:.cpp=.o))
+OBJS=$(addprefix $(OBJDIR),$(SRCS:.cpp=.o)) $(addprefix $(OBJDIR),$(CSRCS:.c=.o))
 RCOBJS=$(addprefix $(OBJDIR)rsrc/,$(RCSRCS:.rc=.o))
 MDOBJS=$(MDSRCS:.md=.html)
 PERCENT=%
@@ -59,6 +63,10 @@ $(EXECUTABLE): $(RCOBJS) $(OBJS)
 $(OBJDIR)%.o: %.cpp
 	mkdir.exe -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(CXXOPTFLAGS) -MMD -MP -c -o $@ $<
+
+$(OBJDIR)%.o: %.c
+	mkdir.exe -p $(dir $@)
+	$(CC) $(CFLAGS) $(CXXOPTFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(OBJS:.o=.d)
 

@@ -356,7 +356,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
   - WebView2 absent : vue web IE, pas de contrôle texte de remplacement (décidé le 2026-12-29) ;
   - emplacement et distribution de `WebView2Loader.dll`, et effet voulu ou non sur `WebViewDialog` ;
   - relais des raccourcis depuis la page (accélérateurs, Alt+lettre, Maj+Échap...), sortie par Tab, F6 ;
-  - sécurité : le contenu vient du modèle (HTML brut désactivé dans md4c, pas de scripts ni d'images distantes, liens ouverts dans le navigateur) ;
+  - HTML brut désactivé dans md4c, liens ouverts dans le navigateur ;
   - streaming, avec option pour le désactiver ; annoncer le début et la fin, pas chaque morceau ; revérifier la position de lecture ;
   - prompt dans un contrôle séparé : ce que deviennent `AgentEditor`, la navigation entre messages et les conversations enregistrées.
 - Acquis (tests précédents de l'utilisateur) : vue web IE et Edge (WebView2, paquets déjà téléchargés) utilisables avec les lecteurs d'écran, quand elle occupe toute la fenêtre.
@@ -385,7 +385,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étape 1 faite. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 et 2 faites (branche `agent-window`). Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
@@ -427,7 +427,7 @@ Discutée le 2026-12-29, étape 1 faite. Remplace les points « à préciser » 
 ### Vue web
 - `WebView2Loader.dll` reste dans `webview2/`, chargé par chemin complet comme dans le test ; à ajouter à `z.bat` (qui ne prend que les DLL de la racine), avec sa licence.
 - Une fois chargé, il ferait passer `WebViewDialog` (`webViewBox` en Lua) d'IE à Edge, puisque ce dialogue utilise le moteur par défaut : y demander explicitement IE.
-- Données d'Edge : wx utilise par défaut `GetUserLocalDataDir()`. À décider pour une application portable (`SetDataPath`).
+- Données d'Edge : emplacement par défaut de wx, `GetUserLocalDataDir()` (`%LOCALAPPDATA%\NGPad`), sans `SetDataPath` (décidé le 2026-12-29).
 - Page chargée une seule fois par `SetPage`, puis modifiée par `RunScriptAsync` (jamais `SetPage` ensuite, qui ramène en haut). Rien n'est envoyé avant le message `ready` de la page : garder une file d'attente. Textes passés par JSON.
 - Un titre `h2` par message (navigation avec H) ; les titres du modèle sont décalés pour rester sous ce niveau. Ctrl+Haut / Ctrl+Bas passent d'un message à l'autre **(proposé)**. Outils : une ligne par appel, comme aujourd'hui.
 - Raccourcis : la page les signale par `postMessage`, C++ décide. À relayer : F6, Tab aux extrémités, Shift+Échap, Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+M, Ctrl+Shift+L, Alt+lettre des boutons. Une seule table de raccourcis, partagée avec les accélérateurs de la fenêtre. Désactiver ceux du navigateur (`EnableBrowserAcceleratorKeys`), en vérifiant que copier et tout sélectionner marchent encore.
@@ -445,18 +445,15 @@ Discutée le 2026-12-29, étape 1 faite. Remplace les points « à préciser » 
   - focus à donner directement à la fenêtre `Internet Explorer_Server` ;
   - appeler `WebViewDialog::initialize()` (mode IE11) avant la création.
 - Le script de la page doit rester en JavaScript ES5, sans fonction propre à Edge non testée.
-- IE ignore la politique CSP : le filtrage côté C++ doit donc suffire à lui seul, la CSP n'est qu'une protection de plus sous Edge.
 - À tester en empêchant le chargement de `WebView2Loader.dll`.
 
-### Markdown et sécurité
+### Markdown
 - **md4c** : `md4c.c`, `md4c-html.c`, `entity.c` et leurs en-têtes, dans `src/md4c/`, avec la licence. Version **0.6.0** (étiquette `v0.6.0`, dernière version publiée au 2026-12-29), téléchargée par Claude à l'étape 2 depuis https://github.com/mity/md4c, pas la branche `master`. Le makefile ne compile que des `.cpp` : ajouter une règle pour les `.c`. Compilation à essayer. Vérifier dans cette version les options utilisées, relevées dans `master`.
 - Options : tableaux, texte barré, cases à cocher, liens automatiques, et `MD_FLAG_NOHTML`. Vérifier le résultat des blocs de code avec tabulations et lignes vides.
-- Le contenu vient du modèle, donc non fiable. md4c ne filtre ni les liens ni les images :
-  - liens : `http`, `https` et `mailto` seulement, ouverts dans le navigateur ; tout le reste devient du texte. Toute navigation de la page est refusée ;
-  - images : jamais chargées, remplacées par leur texte et un lien (une image distante peut exfiltrer des données) ;
-  - politique CSP dans la page (Edge seulement) : aucun accès réseau, seul notre script est autorisé (nonce) ;
-  - les messages de la page sont limités à une liste fixe de commandes ;
-  - seules les réponses passent par md4c ; prompts, outils, erreurs et informations sont échappés comme du texte.
+- **Pas de filtrage des liens ni des images** (décidé par l'utilisateur le 2026-12-29) : l'IA configurée et les fichiers choisis sont supposés non malveillants. Les images s'affichent normalement, y compris distantes.
+- Le HTML brut reste affiché comme du texte (`MD_FLAG_NOHTML`), pour la lisibilité : une balise citée par le modèle ne doit ni disparaître ni casser la page.
+- Un lien activé s'ouvre dans le navigateur : la page elle-même ne navigue jamais, sinon la conversation affichée serait perdue.
+- Seules les réponses passent par md4c ; prompts, outils, erreurs et informations sont échappés comme du texte.
 
 ### Streaming (étape séparée, après la refonte) (proposé)
 - `wxWebRequest::Storage_None` et `wxEVT_WEBREQUEST_DATA` donnent les données au fur et à mesure ; `WebRequester` ne gère que les changements d'état. Lire les événements SSE, reconstruire les appels d'outils morceau par morceau, garder tous les champs de l'assistant, demander `usage`.
@@ -466,7 +463,9 @@ Discutée le 2026-12-29, étape 1 faite. Remplace les points « à préciser » 
 ### Étapes
 Chacune compile et se teste seule :
 1. **Fait le 2026-12-29.** `AgentTranscript` : journal séparé des positions, sans changement visible. L'export Markdown / texte part encore du contrôle ; à construire depuis le journal à l'étape 3, quand `AgentEditor` disparaît.
-2. Téléchargement de md4c 0.6.0, règle `.c` dans le makefile, conversion filtrée ; essais hors application, dont liens `javascript:`, HTML brut et images.
+2. **Fait le 2026-12-29.** Téléchargement de md4c 0.6.0, règle `.c` dans le makefile, conversion ; essais hors application.
+   - `AgentMarkdown.*` (sans wx) : `MarkdownToHtml` (`md_html`, puis titres décalés de deux niveaux, `h6` au maximum) et `EscapeHtml` pour tout ce qui n'est pas une réponse.
+   - Limites de md4c : une tabulation en début de ligne de code devient des espaces (la source Markdown reste intacte dans le journal) ; un lien automatique garde la ponctuation finale de la phrase (`https://a.b/c.`), à retirer à l'étape 3 quand le lien est activé, si son texte est l'adresse elle-même.
 3. Nouvelle fenêtre avec `AgentWebView` (Edge), prompt séparé, boutons, raccourcis, focus. **À écouter avec NVDA et JAWS avant de continuer.**
 4. Moteur IE quand WebView2 manque.
 5. Stockage : `rootRelative`, `preview`, exclusion du dossier dans les outils.
@@ -475,7 +474,6 @@ Chacune compile et se teste seule :
 8. Ensuite, séparément : streaming, puis images jointes (point 4) avec le bouton « Joindre ».
 
 ### À décider
-- Emplacement des données d'Edge.
 - Raccourci pour masquer la liste.
 - Faut-il ignorer `conversations/` dans le `.gitignore` de ce dépôt ? Il n'y est pas aujourd'hui.
 
