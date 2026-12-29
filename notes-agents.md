@@ -284,7 +284,7 @@ Menu contextuel (pas de barre de menus dans le dialogue) : copier, tout sélecti
 Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Chacune fera l'objet d'une discussion séparée. 1, 2 et 3 faits le 2026-12-11 (voir « Avancement ») ; 4 et 5 pas commencés.
 
 **Ordre décidé le 2026-12-29** (chaque étape dans un nouveau contexte séparé) :
-1. **5a** : `App::SayText` par notification UI Automation (petite étape indépendante, à faire en tout premier).
+1. **5a** : `App::SayText` par notification UI Automation (petite étape indépendante). **Fait et validé le 2026-12-29** avec NVDA et JAWS.
 2. **5b** : plan détaillé de la refonte de la fenêtre d'agent avec la vue web Edge (discussion d'abord, pas de code avant validation).
 3. Refonte elle-même, selon ce plan. Le point 4 (images) sera replacé à ce moment-là.
 
@@ -332,7 +332,14 @@ Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Cha
 - Interface : commande « Joindre... », collage d'image depuis le presse-papiers, annonce du nombre de pièces jointes, liste / retrait avant l'envoi.
 - Plus tard : images renvoyées par un outil (non acceptées dans un message `tool` au format chat ; contournement habituel : message utilisateur ajouté).
 
-### 5a. `App::SayText` par notification UI Automation (à faire en premier)
+### 5a. `App::SayText` par notification UI Automation (fait et validé le 2026-12-29)
+- Fait : `RaiseUiaNotification` (`common/UiaNotification.hpp`, `WinUiaNotification.cpp`), labels cachés supprimés. Fenêtre émettrice : `GetActiveWindow()` (vaut aussi pour les dialogues natifs, inconnus de wx), sinon `GetTopWindow()` quand NGPad est en arrière-plan. `interrupt` → `ImportantMostRecent`, sinon `All`. Texte vide ignoré. `SayText` passe par `RunEDT`, donc peut être appelée de n'importe quel thread (plugins, messages Lua émis pendant un outil).
+- Premier essai de l'utilisateur (2026-12-29) : JAWS parle, NVDA muet. Cause : un événement émis avec le fournisseur par défaut (`UiaHostProviderFromHwnd`) renvoie `S_OK`, mais n'arrive pas aux clients UI Automation ordinaires. Il faut à la fois :
+  - émettre avec notre propre `IRawElementProviderSimple` (`WindowProvider`), rattaché à la fenêtre active ;
+  - avoir dans le processus une fenêtre qui répond à `WM_GETOBJECT` (`UiaRootObjectId`) : petite fenêtre dédiée de taille nulle (`EnableUiaNotifications`). Elle doit être visible (cachée, elle n'est jamais interrogée), et affichée par `SW_SHOWNOACTIVATE` (créée visible, elle devient la fenêtre active).
+  - Lecteur d'écran lancé après NGPad : il ne regarde la fenêtre que lorsqu'elle s'affiche, donc `EVENT_OBJECT_SHOW` est renvoyé à chaque `wxEVT_ACTIVATE_APP`. Une annonce faite dans les premiers instants (environ 0,5 s) peut se perdre.
+  - Vérifié par script avec un client ordinaire (arrière-plan, autre fenêtre active, fenêtre principale cachée, 200 annonces de suite reçues dans l'ordre). **Validé à l'écoute par l'utilisateur : NVDA et JAWS parlent tous les deux.**
+- Ce qui suit est le plan d'origine.
 - But : annonces entendues quelle que soit la fenêtre active de NGPad et le contrôle qui a le focus, vue web comprise. Aujourd'hui, `SayText` modifie un label caché de la fenêtre principale : rien n'est entendu quand une autre fenêtre (agent) est active.
 - Remplacer partout, sans option de configuration. **Supprimer les deux labels cachés** `liveRegionPolite` / `liveRegionAssertive` (`App.hpp`, `App::OnInit`, `App::SayText`) ; pas de zone live en repli (sans l'API, avant Windows 10 1709 : pas d'annonce).
 - **Garder** `LiveRegion.hpp` / `WinLiveRegion.cpp` : `FindReplaceDialog` s'en sert pour son label de résultat, qui est visible. Seul l'include d'`App.cpp` devient inutile.

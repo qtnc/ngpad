@@ -102,7 +102,7 @@ Binding::LuaClass<App>(L, "App")
 //R boolean: true if the quick jump command succeeded
 .method("quickJump", SYNC(&App::DoQuickJump))
 
-//F send some text to the live region, to be spoken by screen readers
+//F Make screen readers say some text, whatever window of the application is active
 //P text: string: nil: text to be spoken by screen readers
 //P interrupt: boolean: false: whether the current speech must be interrupted
 .method("sayText", SYNC(&AppSayText))

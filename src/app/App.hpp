@@ -30,7 +30,6 @@ private:
 wxDocManager* docManager = nullptr;
 wxFrame* mainWindow = nullptr;
 wxBookCtrlBase* notebook = nullptr;
-wxStaticText *liveRegionPolite = nullptr, *liveRegionAssertive = nullptr;
 wxPathList pathList;
 struct lua_State* L = nullptr;
 Properties config, translations;

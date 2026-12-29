@@ -14,7 +14,7 @@
 #include "../text/TreeJumpListDialog.hpp"
 #include "DocChildPanel.hpp"
 #include "../common/ObjectClientData.hpp"
-#include "../common/LiveRegion.hpp"
+#include "../common/UiaNotification.hpp"
 #include "../common/wxUtils.hpp"
 #include "../common/stringUtils.hpp"
 
@@ -168,12 +168,11 @@ mainWindow->SetToolBar(toolbar);
 
 CreateStatusBarForWindow(mainWindow);
 
-liveRegionPolite = new wxStaticText(mainWindow, wxID_ANY, wxEmptyString, wxPoint(0, 0), wxSize(1, 1));
-liveRegionPolite->Hide();
-SetLiveRegion(liveRegionPolite, LIVE_REGION_POLITE);
-liveRegionAssertive = new wxStaticText(mainWindow, wxID_ANY, wxEmptyString, wxPoint(0, 0), wxSize(1, 1));
-liveRegionAssertive->Hide();
-SetLiveRegion(liveRegionAssertive, LIVE_REGION_ASSERTIVE);
+EnableUiaNotifications();
+Bind(wxEVT_ACTIVATE_APP, [](wxActivateEvent& e){
+if (e.GetActive()) EnableUiaNotifications();
+e.Skip();
+});
 
 accelerators = {
 { wxACCEL_NORMAL, WXK_F6, IDM_SWITCH_PANE }
@@ -395,10 +394,10 @@ return true;
 }
 
 void App::SayText (const wxString& text, bool interrupt) {
-auto liveRegion = interrupt? liveRegionAssertive : liveRegionPolite;
-if (!liveRegion) return;
-liveRegion->SetLabel(text);
-LiveRegionUpdated(liveRegion);
+if (text.empty()) return;
+// Plugins may call this from any thread.
+// GetTopWindow rather than mainWindow: it is never a dangling pointer, even while the application is closing
+RunEDT([=](){ RaiseUiaNotification(GetTopWindow(), text, interrupt); });
 }
 
 void App::OnMenuAction (wxCommandEvent& e) {

@@ -75,7 +75,7 @@ Remove a tool added with addAgentTool
 * boolean: true if the tool was removed, false if no tool with this name was added by a script
 
 ### App.sayText (text, interrupt=false)
-send some text to the live region, to be spoken by screen readers
+Make screen readers say some text, whatever window of the application is active
 
 **Parameters:**
 * text: string: text to be spoken by screen readers
