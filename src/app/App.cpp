@@ -505,10 +505,6 @@ OpenAgentConversation(fd.GetPath());
 }
 
 AgentDialog* App::CreateAgent (const AgentConfig& config, const wxString& root) {
-if (!AgentWebView::IsAvailable()) {
-wxMessageBox(MSG("AgentNoWebView"), MSG("Error"), wxICON_ERROR | wxOK, GetTopWindow());
-return nullptr;
-}
 wxString folder = GetWorkspaceName(root);
 wxString title = folder.empty()? U(config.name) : U(config.name) + " (" + folder + ")";
 auto dlg = new AgentDialog(mainWindow, title, config, root);

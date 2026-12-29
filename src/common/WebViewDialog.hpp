@@ -7,11 +7,13 @@
 struct WebViewDialog: wxDialog {
 static bool initialized;
 struct wxWebView* webview;
+bool edge;
 uint64_t loadTime;
 bool magicClicked;
 wxString curURL;
 
 WebViewDialog  (wxWindow* parent, const wxString& initialURL = "about:blank");
+~WebViewDialog ();
 void SetPage (const wxString& html);
 void LoadURL (const wxString& url);
 void DoMagicClick ();
@@ -26,6 +28,10 @@ void OnNewWindow (wxWebViewEvent& e);
 void OnWebviewCharHook (wxKeyEvent& e);
 
 static void initialize ();
+// Edge needs WebView2Loader.dll and the WebView2 runtime; IE is used otherwise
+static bool IsEdgeAvailable ();
+// Must be used instead of Destroy, and before the destruction of its parent
+static void DestroyWebView (wxWebView* webview, bool edge);
 static void Open (wxWindow* parent, const wxString& url);
 };
 

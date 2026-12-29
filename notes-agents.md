@@ -385,7 +385,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étapes 1 à 3 faites (branche `agent-window`), l'étape 3 écoutée par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 à 4 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
@@ -426,8 +426,8 @@ Discutée le 2026-12-29, étapes 1 à 3 faites (branche `agent-window`), l'étap
 - Export Markdown / texte (Ctrl+Shift+S) : construit depuis le journal, et non depuis le contrôle.
 
 ### Vue web
-- `WebView2Loader.dll` reste dans `webview2/`, chargé par chemin complet comme dans le test ; à ajouter à `z.bat` (qui ne prend que les DLL de la racine), avec sa licence.
-- Une fois chargé, il ferait passer `WebViewDialog` (`webViewBox` en Lua) d'IE à Edge, puisque ce dialogue utilise le moteur par défaut : y demander explicitement IE.
+- `WebView2Loader.dll` est à la racine, avec les autres DLL (déplacé le 2026-12-29) : wx le charge lui-même, et `z.bat` le prend. Reste à joindre sa licence (`WXWidgets/3rdparty/WebView2/LICENSE.txt`) à l'archive.
+- `WebViewDialog` (`webViewBox` en Lua) utilise aussi Edge s'il est disponible, IE sinon (décidé le 2026-12-29 ; il était d'abord prévu d'y garder IE).
 - Données d'Edge : emplacement par défaut de wx, `GetUserLocalDataDir()` (`%LOCALAPPDATA%\NGPad`), sans `SetDataPath` (décidé le 2026-12-29).
 - Page chargée une seule fois par `SetPage`, puis modifiée par `RunScriptAsync` (jamais `SetPage` ensuite, qui ramène en haut). Rien n'est envoyé avant le message `ready` de la page : garder une file d'attente. Textes passés par JSON.
 - Un titre `h1` par message (navigation avec H) ; les titres du modèle sont décalés pour rester sous ce niveau. Outils : une ligne par appel, comme aujourd'hui.
@@ -438,11 +438,11 @@ Discutée le 2026-12-29, étapes 1 à 3 faites (branche `agent-window`), l'étap
 
 ### Edge absent : IE
 - Décidé : si WebView2 (runtime ou `WebView2Loader.dll`) manque, la même fenêtre utilise le moteur IE. Aucune option de configuration.
-- Limite connue : avec JAWS, rien n'était lisible avant un clic dans la page. `WebViewDialog::DoMagicClick` simule déjà ce clic (déplace la souris) : à essayer ici, à la première entrée dans la page.
+- Limite connue : avec JAWS, rien n'était lisible avant un clic dans la page. `WebViewDialog::DoMagicClick` simule déjà ce clic (déplace la souris) : à essayer ici, à la première entrée dans la page. Fait à l'étape 4 ; peu fiable, mais accepté par l'utilisateur.
 - Différences, reprises du test :
   - pas de `postMessage` : la page navigue vers `ngpad:commande`, refusée côté C++ ;
   - `RunScript` synchrone au lieu de `RunScriptAsync` ;
-  - les accélérateurs de la fenêtre fonctionnent depuis la page, sans relais ;
+  - les accélérateurs de la fenêtre fonctionnent depuis la page, sans relais (sauf ceux qu'IE garde pour lui, voir étape 4) ;
   - focus à donner directement à la fenêtre `Internet Explorer_Server` ;
   - appeler `WebViewDialog::initialize()` (mode IE11) avant la création.
 - Le script de la page doit rester en JavaScript ES5, sans fonction propre à Edge non testée.
@@ -479,9 +479,24 @@ Chacune compile et se teste seule :
    - Copie en Markdown : bouton « Copier ce message » à la fin de chaque réponse. La page ne connaît pas la position du curseur virtuel : seul un clic droit désigne un message ; au clavier et avec le bouton Menu, le menu propose « Copier la dernière réponse ». Le début du texte copié est annoncé.
    - Liens : la ponctuation finale est retirée si le texte est l'adresse elle-même. Lien relatif ou ancre : bip, rien ne s'ouvre.
    - Pas de `lang` sur la page : le lecteur d'écran garde sa voix.
-   - En attendant l'étape 4, WebView2 absent = message d'erreur (`AgentNoWebView`), la fenêtre ne s'ouvre pas.
    - Tests par script hors dépôt : fonctions de la conversation (vrai dialogue, faux serveur) et clavier (bureau Windows invisible, touches envoyées par le protocole DevTools). Maj+Tab : passer par `Navigate`, car l'état de Maj se perd sur ce bureau. Un passage de la fenêtre à l'arrière-plan, vu avec des Maj+F10 simulés et JAWS actif, n'a pas été retrouvé par l'utilisateur au clavier.
-4. Moteur IE quand WebView2 manque.
+4. **Fait le 2026-12-29, écouté et validé par l'utilisateur.** Moteur IE quand WebView2 manque (`AgentWebView::edge`, choisi à la création). Message `AgentNoWebView` supprimé : le moteur IE fait partie de Windows.
+   - Messages de la page : gardés dans une liste (`outbox`) ; la navigation vers `ngpad:message`, toujours refusée, signale seulement qu'il y en a, et C++ les prend tous (`ngpad.takeMessages`). Rien ne se perd s'ils se suivent de près, et leur longueur n'est pas limitée par celle d'une adresse.
+   - Raccourcis : `wxEVT_CHAR_HOOK` sur la vue web, avant IE et avant les accélérateurs ; la touche s'arrête là, donc jamais de double exécution. Nécessaire aussi parce que `wxWebViewIE` bloque Ctrl+O et Ctrl+L. La page ne reçoit pas la table avec IE.
+   - Tab : la page n'en est pas informée avec IE et l'on en sortait sans passer par les liens ; C++ appelle `ngpad.tab`. Ctrl+A : IE sélectionnait aussi le source du script, ou rien si un bouton avait le focus ; remplacé par `SelectAll`.
+   - Focus : donné à la fenêtre `Internet Explorer_Server`, y compris quand wx le donne à ses propres fenêtres (Tab, retour dans la fenêtre). `lastFocus` vient du message `focus` de la page, comme avec Edge, donc aussi après un clic.
+   - Menu : au clavier, IE donne le bouton 2 et la position 0,0 ; seul un clic avec une position désigne un message. Clic du milieu : `mousedown`, car IE n'a pas `auxclick`.
+   - **`SetPage` de wx laisse le document ouvert avec IE** : `readyState` reste à `loading`. `document.close()` est maintenant appelé après. C'est peut-être la cause du « rien n'est lisible avant un clic » de JAWS ; non vérifié. `WebViewDialog` a le même défaut, pas corrigé.
+   - Clic simulé (`ClickPage`) : une seule fois par fenêtre, à la première entrée dans la page, dans la marge en haut à gauche ; pas si une autre fenêtre recouvre cet endroit, ni si un lien ou un bouton s'y trouve. Il déplace la souris. Si `document.close()` suffit, il pourra être retiré.
+     Retour de l'utilisateur : le clic n'est pas fiable, mais accepté tel quel, car Windows 10 et 11 ont normalement Edge.
+   - Thème sombre : `color-scheme` est inconnu d'IE, couleurs ajoutées dans le style (non vérifié à l'écran).
+   - Vérifié par script sur un bureau invisible, avec IE et avec Edge. Non vérifiable ainsi : le clic simulé lui-même et les lecteurs d'écran. Le crochet clavier de wx est simulé par un événement `wxEVT_CHAR_HOOK`.
+   - Pour essayer IE : renommer `WebView2Loader.dll`, relancer NGPad, puis remettre le nom.
+   - **Edge aussi dans `WebViewDialog`** (`WebViewDialog::IsEdgeAvailable`, commun aux deux fenêtres). Vérifié par script avec Edge, sans runtime et sans DLL ; pas encore écouté.
+     - Échap et Ctrl+N sont signalés par la page (script ajouté à chaque document, cadres compris). Pas de clic simulé avec Edge.
+     - Edge n'accepte que des adresses complètes : `CompleteURL` ajoute `http://` ou transforme un chemin de fichier en `file:`, comme IE le faisait.
+     - Limite d'Edge : le HTML donné directement ne peut pas dépasser 2 Mo.
+   - **Plantage de wx corrigé** : détruire une vue Edge pendant sa création (fenêtre fermée aussitôt ouverte) plantait. `WebViewDialog::DestroyWebView` la garde dans une fenêtre cachée jusqu'à la fin de sa création.
 5. Stockage : `rootRelative`, `preview`, exclusion du dossier dans les outils.
 6. Liste des conversations, changement d'agent dans la fenêtre, renommer, supprimer.
 7. Documentation (`doc/agents.md`), traductions, `z.bat`.
