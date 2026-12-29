@@ -3,7 +3,7 @@
 #include "../md4c/md4c-html.h"
 #include<algorithm>
 
-#define HEADING_SHIFT 2
+#define HEADING_SHIFT 1
 
 std::string EscapeHtml (const std::string& text) {
 std::string out;

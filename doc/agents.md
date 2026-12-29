@@ -388,4 +388,5 @@ When a limit is reached, the result tells the agent how to get the rest, for exa
 Key | Value type | Default value | Description
 -----|-----|-----|-----
 agent_ignored_dirs | string | .git, .svn, .hg, node_modules, obj, objd, \_\_pycache\_\_ | Comma-separated list of directory names ignored by `list_files` and `search_files`
+agent_date_format | string | %x %H:%M | Format of the date and time shown in the title of each message, for example `%d.%m.%Y %H:%M`; empty to show none. See the documentation of `strftime` for the possible codes
 workspace_file_list_exclude_exts | string | | Files with these extensions are ignored by `search_files`, unless they are open or explicitly designated

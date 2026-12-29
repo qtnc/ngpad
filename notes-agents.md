@@ -6,9 +6,9 @@ Notes de travail pour l'ajout d'agents IA dans l'éditeur. À relire avant de re
 
 1. F11 ou menu Outils > Agent IA... → `App::OnOpenAgentDialog()`.
 2. La racine est celle du document actif (`App::ChooseAgentRoot()`).
-3. Choix de l'agent parmi ceux configurés (SingleChoiceDialog ; sauté s'il n'y en a qu'un), puis ouverture d'un dialogue non modal (`AgentDialog`, `AgentEditor`). Titre = « Nom de l'agent (dossier) », modifiable par `/title`. F11 ouvre **toujours** une nouvelle conversation, même s'il y en a déjà pour la même racine.
-4. L'utilisateur tape son prompt et l'envoie avec Shift+Enter (`AgentEditor::OnShiftEnter()` → `AgentDialog::Send()`).
-5. Requête HTTP via `WebRequester`, réponse complète ajoutée par `AgentEditor::WriteAnswer()`.
+3. Choix de l'agent parmi ceux configurés (SingleChoiceDialog ; sauté s'il n'y en a qu'un), puis ouverture d'un dialogue non modal (`AgentDialog`). Titre = « Nom de l'agent (dossier) », modifiable par `/title`. F11 ouvre **toujours** une nouvelle conversation, même s'il y en a déjà pour la même racine.
+4. L'utilisateur tape son prompt et l'envoie avec Ctrl+Enter (`AgentDialog::SendInput()` → `AgentDialog::Send()`).
+5. Requête HTTP via `WebRequester`, réponse complète ajoutée par `AgentDialog::AddEntry()`.
 6. Échap ne fait rien (supprimé pour éviter les fermetures accidentelles). La fermeture de la fenêtre (Alt+F4, « Fermer la conversation ») détruit le dialogue ; la conversation est déjà sauvegardée automatiquement. Confirmation si l'agent travaille.
 7. Plusieurs conversations possibles par racine, chacune dans sa fenêtre, avec ses propres autorisations de session. Passage de l'une à l'autre par Alt+Tab (barre des tâches).
 8. Conversations enregistrées (`.chat.json`) : Ctrl+S / Ctrl+Shift+S / Ctrl+O dans le dialogue, Shift+F11 depuis la fenêtre principale, sauvegarde automatique après chaque échange (voir « Sauvegarde des conversations »).
@@ -255,15 +255,15 @@ Conçue et implémentée le 2026-11-21. Buts : reprendre une conversation après
 - Pendant un échange, seuls les échanges terminés sont enregistrés : `AgentSession::GetMessages(true)` coupe à `exchangeStart`, `AgentTranscript::GetCompletedEntries()` aux entrées qui précèdent l'échange en cours.
 
 ### Journal d'affichage (`AgentTranscript`, séparé d'`AgentEditor` le 2026-12-29)
-- `AgentDialog::AddEntry` ajoute une entrée au journal et la fait afficher (`AgentEditor::ShowEntry`) : `{kind, text, stats?}` : `prompt` (texte envoyé, y compris les commandes), `answer` (+ ligne de tokens dans `stats`), `error`, `info` (sorties de commandes), `tool`. Le journal désigne les entrées par leur numéro et retient les échanges (`exchangeStarts`, `pendingStart`). Seul `AgentEditor` connaît les positions dans le texte (`entryStarts`, `messageMarks`), pour `TruncateFrom` (`/undo`, `/retry`) et la navigation.
-- À l'ouverture, `AgentTranscript::Restore` relit les entrées et retrouve les échanges (dernier prompt avant chaque `answer`), puis `AgentEditor::ShowTranscript` les affiche avec les mêmes fonctions d'écriture, ce qui reconstruit aussi les repères de navigation. Fichier sans `transcript` (écrit à la main) : affichage reconstruit à partir des messages (`user` et réponses sans appels d'outils seulement).
+- `AgentDialog::AddEntry` ajoute une entrée au journal et la fait afficher (`AgentWebView::ShowEntry`) : `{kind, text, stats?}` : `prompt` (texte envoyé, y compris les commandes), `answer` (+ ligne de tokens dans `stats`), `error`, `info` (sorties de commandes), `tool`. Le journal désigne les entrées par leur numéro et retient les échanges (`exchangeStarts`, `pendingStart`). Dans la page, chaque entrée est un enfant de `#messages` : son numéro est sa position (`TruncateFrom` pour `/undo` et `/retry`).
+- À l'ouverture, `AgentTranscript::Restore` relit les entrées et retrouve les échanges (dernier prompt avant chaque `answer`), puis `AgentWebView::ShowTranscript` les affiche en une fois. Fichier sans `transcript` (écrit à la main) : affichage reconstruit à partir des messages (`user` et réponses sans appels d'outils seulement).
 - Non restauré, volontairement : autorisations de session, variables Lua de `run_lua`.
 
 ### Fichier courant et sauvegarde automatique (`AgentDialog`)
 - `filePath` + `autoFile`. `AutoSave()` est appelé à la fin de chaque échange (succès ou échec), après chaque commande, changement de modèle, chargement, et à la fermeture. Rien n'est écrit tant qu'il n'y a pas eu d'échange réussi (historique vide et pas de fichier).
 - Premier enregistrement automatique : `MakeAutoConversationPath` → `AAAA-MM-JJ_HH-MM-SS_<espace de travail>.chat.json` (suffixe `-2`... si le nom existe) dans `GetConversationsDir`. Le drapeau `autoSaved` est enregistré dans le fichier, pour qu'un fichier automatique rouvert le reste.
 - Échec de l'enregistrement automatique : message une seule fois par conversation, puis seulement `println`.
-- Ctrl+S : fichier courant s'il a été choisi par l'utilisateur, sinon comme Ctrl+Shift+S. Ctrl+Shift+S : `wxFileDialog` avec Conversation / Markdown / Texte / Tous ; Markdown ou texte = export du contenu de la fenêtre (non rattaché). Extension ajoutée si absente (avec confirmation de remplacement si le nom complété existe). Après un enregistrement ailleurs, le fichier automatique est supprimé définitivement (`wxRemoveFile`) et l'enregistrement automatique continue dans le fichier choisi.
+- Ctrl+S : fichier courant s'il a été choisi par l'utilisateur, sinon comme Ctrl+Shift+S. Ctrl+Shift+S : `wxFileDialog` avec Conversation / Markdown / Texte / Tous ; Markdown ou texte = export du journal (`AgentTranscript::ToText`, non rattaché). Extension ajoutée si absente (avec confirmation de remplacement si le nom complété existe). Après un enregistrement ailleurs, le fichier automatique est supprimé définitivement (`wxRemoveFile`) et l'enregistrement automatique continue dans le fichier choisi.
 - `/clear` : enregistre, puis repart sans fichier (nouvelle conversation, nouveau fichier automatique). Le titre personnalisé est gardé.
 - Répertoire (`GetConversationsDir`) : clé `conversationsDir` (par agent ou dans `defaults`). Absente : `conversations/` à côté du répertoire `config` où `agents.json` a été trouvé (APPDATA ou dossier de l'exécutable). Relative (y compris `.`) : depuis la racine de l'espace de travail. Créée au besoin.
 
@@ -277,7 +277,7 @@ Conçue et implémentée le 2026-11-21. Buts : reprendre une conversation après
 ## Commandes et menus prévus (étape 2)
 
 `/clear`, `/model [nom]` (sans argument : liste via `GET /models`), `/retry`, `/undo`, `/stop`, `/system`, `/roots`, `/tokens`, `/save`, `/help`.
-Menu contextuel (pas de barre de menus dans le dialogue) : copier, tout sélectionner, enregistrer (Ctrl+S), effacer (Ctrl+Shift+L), changer de modèle (Ctrl+M), annuler (Shift+Échap), fermer l'agent. Navigation entre messages (Ctrl+Haut / Ctrl+Bas).
+Menu contextuel (pas de barre de menus dans le dialogue) : copier, tout sélectionner, enregistrer (Ctrl+S), effacer (Ctrl+Shift+L), changer de modèle (Ctrl+M), annuler (Shift+Échap), fermer l'agent. Pas de raccourci pour passer d'un message à l'autre : touche H du lecteur d'écran.
 
 ## Prochaines étapes (décidées le 2026-11-28)
 
@@ -385,18 +385,19 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étapes 1 et 2 faites (branche `agent-window`). Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 à 3 faites (branche `agent-window`), l'étape 3 écoutée par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
 - Ordre de Tab : liste, page, prompt, boutons. F6 / Shift+F6 : liste, page, prompt. Focus dans le prompt à l'ouverture et après un envoi. Un raccourci masque la liste (état gardé dans la configuration) **(proposé)**.
 - Boutons **(proposé)** : Envoyer, Arrêter, Menu (contenu de l'actuel menu contextuel). Envoyer et Arrêter sont distincts : un bouton qui change de nom sous le focus est déroutant avec un lecteur d'écran. Ne pas laisser le focus sur un bouton qu'on désactive. « Joindre » viendra avec les images (point 4).
-- Shift+Entrée envoie, Entrée insère une ligne, Shift+Échap annule ; Échap seul ne fait rien. Le prompt reste modifiable pendant une requête, seul l'envoi est bloqué **(proposé)**.
+- Ctrl+Entrée envoie (Shift+Entrée jusqu'au 2026-12-29, à cause du saut rapide, qui a disparu), Entrée insère une ligne, Shift+Échap annule ; Échap seul ne fait rien. Le prompt reste modifiable pendant une requête, seul l'envoi est bloqué **(proposé)**.
 
 ### Liste des conversations
 - Contenu : conversations dont la racine est celle de la fenêtre, tous agents confondus (réunion des `GetConversationsDir` de tous les agents configurés, sans doublon). Les fichiers enregistrés ailleurs s'ouvrent avec Ctrl+O, qui garde le sélecteur de fichiers.
-- Texte d'une ligne : titre personnalisé, sinon début du premier message, puis date ; agent s'il y en a plusieurs. Plus récente en premier.
+- Colonnes : titre personnalisé, sinon début du premier message ; date ; agent s'il y en a plusieurs. Plus récente en premier.
 - **Les flèches ne chargent rien.** Entrée ouvre dans la fenêtre, Ctrl+Entrée dans une autre fenêtre (validé). F2 renomme, Suppr met à la corbeille après confirmation **(proposé)**.
+- Contrôle : `wxListView` avec `wxLC_EDIT_LABELS` (décidé par l'utilisateur le 2026-12-29). Le titre se modifie directement dans la liste, sans boîte de dialogue ; il est donc seul dans la première colonne, la date et l'agent dans les suivantes.
 - Entrée :
   - fonctionne aussi si l'agent est différent : la fenêtre recrée sa session (`AgentSession`) avec la configuration de cet agent. Aujourd'hui, `App::OpenAgentConversation` ouvre une nouvelle fenêtre dans ce cas ;
   - refusée avec une annonce si l'agent travaille ; Ctrl+Entrée reste possible ;
@@ -429,10 +430,10 @@ Discutée le 2026-12-29, étapes 1 et 2 faites (branche `agent-window`). Remplac
 - Une fois chargé, il ferait passer `WebViewDialog` (`webViewBox` en Lua) d'IE à Edge, puisque ce dialogue utilise le moteur par défaut : y demander explicitement IE.
 - Données d'Edge : emplacement par défaut de wx, `GetUserLocalDataDir()` (`%LOCALAPPDATA%\NGPad`), sans `SetDataPath` (décidé le 2026-12-29).
 - Page chargée une seule fois par `SetPage`, puis modifiée par `RunScriptAsync` (jamais `SetPage` ensuite, qui ramène en haut). Rien n'est envoyé avant le message `ready` de la page : garder une file d'attente. Textes passés par JSON.
-- Un titre `h2` par message (navigation avec H) ; les titres du modèle sont décalés pour rester sous ce niveau. Ctrl+Haut / Ctrl+Bas passent d'un message à l'autre **(proposé)**. Outils : une ligne par appel, comme aujourd'hui.
+- Un titre `h1` par message (navigation avec H) ; les titres du modèle sont décalés pour rester sous ce niveau. Outils : une ligne par appel, comme aujourd'hui.
 - Raccourcis : la page les signale par `postMessage`, C++ décide. À relayer : F6, Tab aux extrémités, Shift+Échap, Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+M, Ctrl+Shift+L, Alt+lettre des boutons. Une seule table de raccourcis, partagée avec les accélérateurs de la fenêtre. Désactiver ceux du navigateur (`EnableBrowserAcceleratorKeys`), en vérifiant que copier et tout sélectionner marchent encore.
 - `AcceleratorKeyPressed` serait plus direct, mais il est sur le contrôleur, et `GetNativeBackend` ne donne que `ICoreWebView2`.
-- Menu contextuel d'Edge désactivé ; Shift+F10 / touche Menu ouvre le nôtre, avec « Copier le message en Markdown » **(proposé)**.
+- Menu contextuel d'Edge désactivé ; Shift+F10 / touche Menu ouvre le nôtre, avec « Copier le message en Markdown » (clic droit) ou « Copier la dernière réponse » (clavier).
 - Repris du test : redonner le focus quand la fenêtre hôte l'a déjà, `CallAfter` pour toute commande reçue de la page.
 
 ### Edge absent : IE
@@ -464,9 +465,22 @@ Discutée le 2026-12-29, étapes 1 et 2 faites (branche `agent-window`). Remplac
 Chacune compile et se teste seule :
 1. **Fait le 2026-12-29.** `AgentTranscript` : journal séparé des positions, sans changement visible. L'export Markdown / texte part encore du contrôle ; à construire depuis le journal à l'étape 3, quand `AgentEditor` disparaît.
 2. **Fait le 2026-12-29.** Téléchargement de md4c 0.6.0, règle `.c` dans le makefile, conversion ; essais hors application.
-   - `AgentMarkdown.*` (sans wx) : `MarkdownToHtml` (`md_html`, puis titres décalés de deux niveaux, `h6` au maximum) et `EscapeHtml` pour tout ce qui n'est pas une réponse.
+   - `AgentMarkdown.*` (sans wx) : `MarkdownToHtml` (`md_html`, puis titres décalés d'un niveau, `h6` au maximum) et `EscapeHtml` pour tout ce qui n'est pas une réponse.
    - Limites de md4c : une tabulation en début de ligne de code devient des espaces (la source Markdown reste intacte dans le journal) ; un lien automatique garde la ponctuation finale de la phrase (`https://a.b/c.`), à retirer à l'étape 3 quand le lien est activé, si son texte est l'adresse elle-même.
-3. Nouvelle fenêtre avec `AgentWebView` (Edge), prompt séparé, boutons, raccourcis, focus. **À écouter avec NVDA et JAWS avant de continuer.**
+3. **Fait et écouté par l'utilisateur le 2026-12-29.** Nouvelle fenêtre avec `AgentWebView` (Edge), prompt séparé, boutons, raccourcis, focus. `AgentEditor` supprimé.
+   - La page et son script sont dans `AgentWebView.cpp`. Messages de la page en JSON (`command`), traités par `CallAfter`, puis transmis au dialogue par `AgentWebViewListener`. Après le message `ready`, toute navigation est refusée ; clic, clic du milieu et glisser-déposer sont interceptés dans la page.
+   - Une seule table de raccourcis, `AgentDialog::InitShortcuts` : accélérateurs de la fenêtre, et liste envoyée à la page, complétée par les Alt+lettre lus dans les libellés. Tout passe par `DoAction(id, fromPage)`.
+   - Ajustements après l'écoute : pas de Ctrl+Haut / Ctrl+Bas (JAWS et NVDA les gardent dans la page, H suffit) ; Ctrl+Entrée envoie ; titres `h1` « Vous » / « Agent » / « Erreur » suivis de la date et de l'heure. Heure enregistrée en UTC dans le journal (clé `time`, facultative : les anciennes conversations n'en ont pas), affichée selon `agent_date_format` de config.ini (`wxDateTime::Format`, défaut `%x %H:%M`, vide = pas de date).
+   - Après une erreur ou une annulation, le texte envoyé revient dans le prompt, sauf si un autre a été commencé (`RestorePrompt`).
+   - Ne pas mettre `tabindex="-1"` sur les titres : JAWS s'y arrête aussi avec Tab.
+   - `pre` passe à la ligne au lieu de défiler : Edge rend les zones défilantes accessibles par Tab.
+   - Confirmation d'un outil : le focus n'est plus déplacé dans le prompt (`ShowAgent(false)`), la lecture reprend où elle était.
+   - Envoyer désactivé pendant une requête, Arrêter sinon (`UpdateButtons`) ; si le bouton a le focus, il passe d'abord au prompt.
+   - Copie en Markdown : bouton « Copier ce message » à la fin de chaque réponse. La page ne connaît pas la position du curseur virtuel : seul un clic droit désigne un message ; au clavier et avec le bouton Menu, le menu propose « Copier la dernière réponse ». Le début du texte copié est annoncé.
+   - Liens : la ponctuation finale est retirée si le texte est l'adresse elle-même. Lien relatif ou ancre : bip, rien ne s'ouvre.
+   - Pas de `lang` sur la page : le lecteur d'écran garde sa voix.
+   - En attendant l'étape 4, WebView2 absent = message d'erreur (`AgentNoWebView`), la fenêtre ne s'ouvre pas.
+   - Tests par script hors dépôt : fonctions de la conversation (vrai dialogue, faux serveur) et clavier (bureau Windows invisible, touches envoyées par le protocole DevTools). Maj+Tab : passer par `Navigate`, car l'état de Maj se perd sur ce bureau. Un passage de la fenêtre à l'arrière-plan, vu avec des Maj+F10 simulés et JAWS actif, n'a pas été retrouvé par l'utilisateur au clavier.
 4. Moteur IE quand WebView2 manque.
 5. Stockage : `rootRelative`, `preview`, exclusion du dossier dans les outils.
 6. Liste des conversations, changement d'agent dans la fenêtre, renommer, supprimer.
@@ -484,7 +498,7 @@ Chacune compile et se teste seule :
 - `AgentTools` (étape 3) : registre nom + schéma JSON + handler, avec un contexte (racines, callback de confirmation). **Registre dynamique, pas une liste figée** : beaucoup plus tard, l'utilisateur pourra ajouter ses propres outils en Lua ; les outils intégrés s'enregistrent par le même mécanisme. Un handler renvoie un résultat {erreur oui/non, texte} indépendant du format d'API.
 - Conventions des outils : noms et paramètres en anglais, snake_case, de la forme verbe_nom (`read_file`, `list_files`, `search_files`...), mêmes noms de paramètres d'un outil à l'autre (`path` partout). Descriptions et prompt système en anglais ; consigne explicite de répondre dans la langue de l'utilisateur (éventuellement ajouter la langue de l'interface au prompt système).
 - Le modèle d'embedding listé par `/models` reste visible (pas de filtrage par nom).
-- Interface (AgentDialog / AgentEditor) séparée de la logique.
+- Interface (`AgentDialog`, `AgentWebView`) séparée de la logique.
 
 ## Étapes
 

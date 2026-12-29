@@ -23,7 +23,12 @@ wxDialog(parent, wxID_ANY, "WebViewDialog", wxDefaultPosition, wxDefaultSize, wx
 curURL = initialURL;
 magicClicked=false;
 initialize();
+#ifdef __WIN32
+// Explicitly IE: the default backend would become Edge once an agent window has loaded WebView2Loader.dll
+webview = wxWebView::New(this, wxID_ANY, "about:blank", wxDefaultPosition, wxSize(640, 480), wxWebViewBackendIE);
+#else
 webview = wxWebView::New(this, wxID_ANY, "about:blank", wxDefaultPosition, wxSize(640, 480), wxWebViewBackendDefault);
+#endif
 webview->EnableContextMenu(false);
 SetPage("<html><h1>Loading...</h1></html>");
 

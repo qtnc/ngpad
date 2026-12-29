@@ -3,12 +3,16 @@
 #include "../common/wxUtils.hpp"
 #include "nlohmann/json.hpp"
 #include "AgentTranscript.hpp"
+#include "AgentWebView.hpp"
 #include<memory>
 #include<vector>
 
-class AgentDialog: public wxDialog {
+class AgentDialog: public wxDialog, public AgentWebViewListener {
 private:
-struct AgentEditor* editor = nullptr;
+std::unique_ptr<AgentWebView> view;
+wxTextCtrl* prompt = nullptr;
+wxButton *sendButton = nullptr, *stopButton = nullptr, *menuButton = nullptr;
+wxWindow* lastFocus = nullptr; // Control which has the focus, or will have it again when the window becomes active
 std::unique_ptr<struct AgentSession> session;
 AgentTranscript transcript;
 wxString defaultTitle, customTitle;
@@ -22,15 +26,32 @@ nlohmann::ordered_json BuildConversationData ();
 bool WriteConversation (const wxString& path, bool automatic, wxString& error);
 bool ExportText (const wxString& path);
 
+void InitShortcuts ();
+void UpdateButtons ();
+// Actions of shortcuts, buttons and menus. fromPage: asked while the page had the focus.
+void DoAction (int id, bool fromPage = false);
+void SendInput ();
+// After a failure, the prompt can be corrected or sent again
+void RestorePrompt (const wxString& text);
+void SwitchPane (bool forward);
+// entry: message concerned by the menu of the page, or NONE; page: also show the items about the page itself
+void ShowMenu (wxWindow* win, const wxPoint& pos, bool page, size_t entry = AgentTranscript::NONE, const wxString& selection = wxEmptyString);
+void CopyMessage (size_t entry);
+
+void OnPageShortcut (int id) override;
+void OnPageMenu (size_t entry, const wxString& selection, const wxPoint& pos) override;
+void OnPageFocus () override;
+void OnPageLeave (bool forward) override;
+void OnPageCopy (size_t entry) override;
+
 public:
 AgentDialog (wxWindow* parent, const wxString& title, const struct AgentConfig& config, const wxString& root);
 ~AgentDialog ();
-struct AgentEditor* GetEditor () { return editor; }
 struct AgentSession* GetSession () { return session.get(); }
 const wxString& GetRoot () const;
 const wxString& GetFilePath () const { return filePath; }
 
-void ShowAgent ();
+void ShowAgent (bool focusPrompt = true);
 bool IsBusy ();
 void ClearAgent ();
 void Send (const wxString& prompt);
@@ -56,10 +77,6 @@ void CloseAgent ();
 
 void OnCharHook (wxKeyEvent& e);
 void OnClose (wxCloseEvent& e);
-void OnContextMenu (wxContextMenuEvent& e);
-void OnMenuAction (wxCommandEvent& e);
-
-friend class AgentEditor;
 };
 
 #endif

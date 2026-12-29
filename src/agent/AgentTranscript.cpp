@@ -1,10 +1,44 @@
 #include "AgentTranscript.hpp"
+#include "../app/App.hpp"
 #include "../common/stringUtils.hpp"
+#include <wx/datetime.h>
+
+// Short date of the system
+#define DEFAULT_DATE_FORMAT "%x %H:%M"
 
 using json = nlohmann::json;
 
 static bool IsKnownKind (const std::string& kind) {
 return kind=="prompt" || kind=="answer" || kind=="error" || kind=="info" || kind=="tool";
+}
+
+static wxString FormatTime (const std::string& time) {
+wxString text = U(time), format = U(wxGetApp().GetConfig().get("agent_date_format", DEFAULT_DATE_FORMAT));
+wxDateTime dt;
+if (format.empty() || !text.EndsWith("Z", &text) || !dt.ParseISOCombined(text)) return wxEmptyString;
+return dt.FromUTC().Format(format);
+}
+
+wxString AgentTranscript::GetTitle (const json& entry) {
+std::string kind = entry.value("kind", "");
+wxString title, time;
+if (kind=="prompt") title = MSG("AgentPromptTitle");
+else if (kind=="answer") title = MSG("AgentAnswerTitle");
+else if (kind=="error") title = MSG("AgentErrorTitle");
+else return wxEmptyString;
+if (entry.contains("time") && entry["time"].is_string()) time = FormatTime(entry["time"].get<std::string>());
+return time.empty()? title : title + ", " + time;
+}
+
+wxString AgentTranscript::ToText (bool markdown) const {
+wxString out;
+for (auto& entry: entries) {
+wxString title = GetTitle(entry), stats = U(entry.value("stats", ""));
+if (!title.empty()) out << (markdown? "## " : "") << title << (markdown? "\n\n" : ":\n");
+out << U(trim_copy(entry.value("text", ""))) << "\n\n";
+if (!stats.empty()) out << stats << "\n\n";
+}
+return out;
 }
 
 size_t AgentTranscript::FindLastPrompt () const {
@@ -20,7 +54,7 @@ return json(entries.begin(), entries.begin() +pendingStart);
 }
 
 const json& AgentTranscript::Add (const std::string& kind, const wxString& text, const wxString& stats) {
-json entry = { {"kind", kind}, {"text", U(text)} };
+json entry = { {"kind", kind}, {"text", U(text)}, {"time", U(wxDateTime::Now().ToUTC().FormatISOCombined() + "Z")} };
 if (!stats.empty()) entry["stats"] = U(stats);
 entries.push_back(entry);
 return entries.back();
@@ -42,6 +76,8 @@ if (!IsKnownKind(kind)) continue;
 // Only successful exchanges have an answer
 if (kind=="answer") exchangeStarts.push_back(FindLastPrompt());
 Add(kind, U(entry.value("text", "")), kind=="answer"? wxString(U(entry.value("stats", ""))) : wxString());
+if (entry.contains("time")) entries.back()["time"] = entry["time"];
+else entries.back().erase("time");
 }}
 
 void AgentTranscript::BeginExchange () {

@@ -1,5 +1,4 @@
 #include "AgentDialog.hpp"
-#include "AgentEditor.hpp"
 #include "AgentSession.hpp"
 #include "AgentConversation.hpp"
 #include "../app/App.hpp"
@@ -79,34 +78,48 @@ defaultTitle(title)
 session = std::make_unique<AgentSession>(config, root);
 session->SetConfirmCallback([this](ConfirmRequest& request){
 // The dialog may be hidden while the agent is working
-ShowAgent();
+// The focus isn't moved, so that the reading position is found again after
+ShowAgent(false);
 return ShowConfirmDialog(this, U(session->GetConfig().name), request);
 });
 
-editor = new AgentEditor(this, this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_DONTWRAP | wxHSCROLL | wxVSCROLL | wxTE_RICH2 | wxTE_MULTILINE);
 auto sizer = new wxBoxSizer(wxVERTICAL);
-sizer->Add(editor, 1, wxEXPAND);
+view = std::make_unique<AgentWebView>(this, this);
+// The list of conversations will be on the left of the page
+auto top = new wxBoxSizer(wxHORIZONTAL);
+top->Add(view->GetWindow(), 1, wxEXPAND);
+sizer->Add(top, 1, wxEXPAND);
+sizer->Add(new wxStaticText(this, wxID_ANY, MSG("AgentPromptLabel")), 0, wxLEFT | wxRIGHT | wxTOP, 5);
+prompt = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(-1, 90)), wxTE_MULTILINE | wxTE_RICH2);
+sizer->Add(prompt, 0, wxALL | wxEXPAND, 5);
+auto row = new wxBoxSizer(wxHORIZONTAL);
+sendButton = new wxButton(this, IDM_AGENT_SEND, MSG("AgentSend"));
+stopButton = new wxButton(this, IDM_AGENT_CANCEL, MSG("AgentStopButton"));
+menuButton = new wxButton(this, IDM_AGENT_MENU, MSG("AgentMenu"));
+for (auto btn: { sendButton, stopButton, menuButton }) row->Add(btn, 0, wxALL, 5);
+sizer->Add(row);
 SetSizer(sizer);
 SetSize(FromDIP(wxSize(800, 600)));
 CentreOnScreen();
 
-std::vector<wxAcceleratorEntry> accelerators = {
-{ wxACCEL_CTRL | wxACCEL_SHIFT, 'L', IDM_AGENT_CLEAR },
-{ wxACCEL_CTRL, 'M', IDM_AGENT_MODEL },
-{ wxACCEL_CTRL, 'S', IDM_AGENT_SAVE },
-{ wxACCEL_CTRL | wxACCEL_SHIFT, 'S', IDM_AGENT_SAVE_AS },
-{ wxACCEL_CTRL, 'O', IDM_AGENT_OPEN }
-};
-wxAcceleratorTable acctable(accelerators.size(), &accelerators[0]);
-SetAcceleratorTable(acctable);
+InitShortcuts();
 // Escape does nothing, to avoid closing the conversation by accident
 SetEscapeId(wxID_NONE);
 
 Bind(wxEVT_CHAR_HOOK, &AgentDialog::OnCharHook, this);
 Bind(wxEVT_CLOSE_WINDOW, &AgentDialog::OnClose, this);
-Bind(wxEVT_MENU, &AgentDialog::OnMenuAction, this);
-editor->Bind(wxEVT_CONTEXT_MENU, &AgentDialog::OnContextMenu, this);
+Bind(wxEVT_MENU, [this](wxCommandEvent& e){ DoAction(e.GetId()); });
+Bind(wxEVT_BUTTON, [this](wxCommandEvent& e){ DoAction(e.GetId()); });
+Bind(wxEVT_CHILD_FOCUS, [this](wxChildFocusEvent& e){
+if (e.GetWindow() && e.GetWindow()!=this) lastFocus = e.GetWindow();
+e.Skip();
+});
+Bind(wxEVT_IDLE, [this](wxIdleEvent& e){
+UpdateButtons();
+e.Skip();
+});
 ClearAgent();
+UpdateButtons();
 }
 
 AgentDialog::~AgentDialog () {}
@@ -115,11 +128,83 @@ const wxString& AgentDialog::GetRoot () const {
 return session->GetRoot();
 }
 
-void AgentDialog::ShowAgent () {
+// The only table of shortcuts of the window: used by wxWidgets when a native control has the focus, and by the page when it has it
+void AgentDialog::InitShortcuts () {
+std::vector<wxAcceleratorEntry> shortcuts = {
+{ wxACCEL_NORMAL, WXK_F6, IDM_AGENT_NEXT_PANE },
+{ wxACCEL_SHIFT, WXK_F6, IDM_AGENT_PREVIOUS_PANE },
+{ wxACCEL_SHIFT, WXK_ESCAPE, IDM_AGENT_CANCEL },
+{ wxACCEL_CTRL | wxACCEL_SHIFT, 'L', IDM_AGENT_CLEAR },
+{ wxACCEL_CTRL, 'M', IDM_AGENT_MODEL },
+{ wxACCEL_CTRL, 'S', IDM_AGENT_SAVE },
+{ wxACCEL_CTRL | wxACCEL_SHIFT, 'S', IDM_AGENT_SAVE_AS },
+{ wxACCEL_CTRL, 'O', IDM_AGENT_OPEN }
+};
+SetAcceleratorTable(wxAcceleratorTable(shortcuts.size(), &shortcuts[0]));
+// Alt+letter already works between native controls
+auto addMnemonic = [&](const wxString& label, int id){
+wxString rest;
+if (label.StartsWith("&", &rest) || !(rest = label.AfterFirst('&')).empty()) shortcuts.emplace_back(wxACCEL_ALT, wxToupper(rest[0]), id);
+};
+addMnemonic(MSG("AgentPromptLabel"), IDM_AGENT_FOCUS_PROMPT);
+for (auto btn: { sendButton, stopButton, menuButton }) addMnemonic(btn->GetLabel(), btn->GetId());
+view->SetShortcuts(shortcuts);
+}
+
+void AgentDialog::ShowAgent (bool focusPrompt) {
 if (IsIconized()) Iconize(false);
 Show();
 Raise();
-editor->SetFocus();
+if (focusPrompt) prompt->SetFocus();
+}
+
+void AgentDialog::UpdateButtons () {
+bool busy = IsBusy();
+auto update = [this](wxButton* btn, bool enable){
+if (btn->IsEnabled()==enable) return;
+if (!enable && lastFocus==btn) {
+// A disabled button would keep the focus and make the keyboard unusable. In background, wait until the window is active again.
+if (!IsActive()) return;
+prompt->SetFocus();
+}
+btn->Enable(enable);
+};
+update(sendButton, !busy);
+update(stopButton, busy);
+}
+
+void AgentDialog::SendInput () {
+if (IsBusy()) {
+wxBell();
+wxGetApp().SayText(MSG("AgentBusy"));
+return;
+}
+wxString text = prompt->GetValue();
+prompt->SetFocus();
+if (wxString(text).Trim().empty()) {
+wxBell();
+return;
+}
+prompt->Clear();
+Send(text);
+}
+
+void AgentDialog::RestorePrompt (const wxString& text) {
+// Another one may have been started in the meantime
+if (!prompt->IsEmpty()) return;
+prompt->SetValue(text);
+prompt->SetInsertionPointEnd();
+}
+
+void AgentDialog::SwitchPane (bool forward) {
+// Buttons come after the prompt
+wxWindow* panes[] = { view->GetWindow(), prompt };
+int count = WXSIZEOF(panes), current = count;
+for (int i=0; i<count; i++) if (lastFocus==panes[i]) current = i;
+int next = forward? (current>=count? 0 : (current +1) %count) : (current +count -1) %count;
+if (current>=count && !forward) next = count -1;
+if (panes[next]==view->GetWindow()) view->Focus();
+else panes[next]->SetFocus();
 }
 
 static wxString FormatToolCall (const std::string& name, const nlohmann::json& args, const ToolResult& result) {
@@ -172,13 +257,12 @@ return text;
 }
 
 void AgentDialog::AddEntry (const std::string& kind, const wxString& text, const wxString& stats) {
-editor->ShowEntry(transcript.Add(kind, text, stats));
+view->ShowEntry(transcript.Add(kind, text, stats));
 }
 
 void AgentDialog::Send (const wxString& prompt) {
 if (!session) return;
-// Already shown in the editor, where it was typed
-transcript.Add("prompt", prompt);
+AddEntry("prompt", prompt);
 wxString text = prompt;
 text.Trim(true).Trim(false);
 if (text.StartsWith("/")) {
@@ -187,6 +271,7 @@ arg.Trim(false);
 ExecuteCommand(name.Lower(), arg);
 }
 else SendPrompt(prompt);
+UpdateButtons();
 }
 
 void AgentDialog::SendPrompt (const wxString& prompt) {
@@ -197,7 +282,7 @@ auto onToolCall = [this](const std::string& toolName, const nlohmann::json& args
 AddEntry("tool", FormatToolCall(toolName, args, result));
 wxGetApp().SayText(U(format(GetTranslation("AgentToolCallSay"), toolName)));
 };
-bool sent = session->Send(prompt, [this, name](bool success, const wxString& text){
+bool sent = session->Send(prompt, [this, name, prompt](bool success, const wxString& text){
 auto& app = wxGetApp();
 transcript.EndExchange(success);
 if (success) {
@@ -206,6 +291,7 @@ app.SayText(U(format(GetTranslation("AgentAnswerReceived"), U(name))));
 }
 else {
 AddEntry("error", text);
+RestorePrompt(prompt);
 app.SayText(name + ": " + text);
 }
 AutoSave();
@@ -214,6 +300,7 @@ if (sent) app.SayText(MSG("AgentThinking"));
 else {
 transcript.EndExchange(false);
 AddEntry("error", MSG("AgentSendFailed"));
+RestorePrompt(prompt);
 }}
 
 void AgentDialog::ExecuteCommand (const wxString& name, const wxString& arg) {
@@ -329,7 +416,6 @@ int i = dlg.GetSelection();
 if (i<0) return;
 session->SetModel(models[i]);
 wxGetApp().SayText(U(format(GetTranslation("AgentModelChanged"), models[i])));
-editor->SetFocus();
 AutoSave();
 });
 }
@@ -342,11 +428,8 @@ wxGetApp().SayText(MSG("AgentNothingToUndo"));
 return;
 }
 // Removes the last exchange and everything written after it, including this command
-editor->TruncateFrom(transcript.RemoveLastExchange());
-if (retry) {
-editor->WriteText(prompt);
-editor->OnShiftEnter();
-}
+view->TruncateFrom(transcript.RemoveLastExchange());
+if (retry) Send(prompt);
 else wxGetApp().SayText(MSG("AgentUndone"));
 }
 
@@ -381,7 +464,8 @@ return WriteConversationFile(path, data, error);
 }
 
 bool AgentDialog::ExportText (const wxString& path) {
-std::string text = U(editor->GetValue());
+wxString ext = wxFileName(path).GetExt().Lower();
+std::string text = U(transcript.ToText(ext=="md" || ext=="markdown"));
 wxFile file(path, wxFile::write);
 return file.IsOpened() && file.Write(text.data(), text.size());
 }
@@ -423,7 +507,7 @@ for (auto c: wxString("\\/:*?\"<>|")) name.Replace(wxString(c), "_");
 wxFileDialog fd(this, MSG("AgentSave"), dir, name + AGENT_CONVERSATION_EXT, GetConversationFileFilter() + "|" + MSG("AgentSaveFilter"), wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
 if (wxID_OK!=fd.ShowModal()) return;
 wxString path = fd.GetPath();
-// Markdown or text: only an export of what is displayed, which can't be opened again
+// Markdown or text: only an export of the journal, which can't be opened again
 if (fd.GetFilterIndex()!=0 && !HasConversationExtension(path)) {
 if (!ExportText(path)) wxMessageBox(MSG("AgentSaveError"), MSG("Error"), wxICON_ERROR | wxOK, this);
 else wxGetApp().SayText(MSG("AgentSaved"));
@@ -473,7 +557,7 @@ std::string model = data.contains("model") && data["model"].is_string()? data["m
 if (!model.empty()) session->SetModel(model);
 if (data.contains("effort") && data["effort"].is_string()) session->SetEffort(data["effort"].get<std::string>());
 transcript.Restore(data.contains("transcript") && data["transcript"].is_array()? data["transcript"] : BuildTranscriptFromMessages(data["messages"]));
-editor->ShowTranscript(transcript.GetEntries());
+view->ShowTranscript(transcript.GetEntries());
 SetCustomTitle(U(data.contains("title") && data["title"].is_string()? data["title"].get<std::string>() : ""));
 filePath = path;
 autoFile = data.value("autoSaved", false);
@@ -492,20 +576,20 @@ Close();
 
 void AgentDialog::ClearAgent () {
 // A new conversation, saved in a new file; the previous one stays in its file
-if (session && editor) AutoSave();
+if (session) AutoSave();
 if (session) session->Clear();
 transcript.Clear();
 filePath.clear();
 autoFile = false;
 autoSaveErrorShown = false;
-if (editor) editor->Reset();
+view->Reset();
 }
 
 void AgentDialog::OnCharHook (wxKeyEvent& e) {
-if (e.GetKeyCode()!=WXK_ESCAPE) e.Skip();
-else if (e.GetModifiers()==wxMOD_SHIFT) CancelRequest();
+int key = e.GetKeyCode(), mod = e.GetModifiers();
+if (prompt->HasFocus() && (key==WXK_RETURN || key==WXK_NUMPAD_ENTER) && mod==wxMOD_CONTROL) SendInput();
 // Escape alone does nothing, to avoid closing the conversation by accident
-else if (e.GetModifiers()!=wxMOD_NONE) e.Skip();
+else if (key!=WXK_ESCAPE || mod!=wxMOD_NONE) e.Skip();
 }
 
 void AgentDialog::OnClose (wxCloseEvent& e) {
@@ -518,10 +602,44 @@ AutoSave();
 Destroy();
 }
 
-void AgentDialog::OnContextMenu (wxContextMenuEvent& e) {
+void AgentDialog::OnPageShortcut (int id) { DoAction(id, true); }
+void AgentDialog::OnPageFocus () { lastFocus = view->GetWindow(); }
+void AgentDialog::OnPageCopy (size_t entry) { CopyMessage(entry); }
+
+void AgentDialog::OnPageLeave (bool forward) {
+if (forward) prompt->SetFocus();
+else menuButton->SetFocus();
+}
+
+void AgentDialog::OnPageMenu (size_t entry, const wxString& selection, const wxPoint& pos) {
+ShowMenu(view->GetWindow(), pos, true, entry, selection);
+}
+
+void AgentDialog::CopyMessage (size_t entry) {
+auto& entries = transcript.GetEntries();
+if (entry>=entries.size()) {
+// Unknown: the last answer
+for (entry=entries.size(); entry>0 && entries[entry -1]["kind"]!="answer"; ) entry--;
+if (entry--==0) {
+wxBell();
+return;
+}}
+wxString text = U(entries[entry].value("text", ""));
+SetClipboardText(text);
+wxString start = wxString(text).Trim(false).BeforeFirst('\n').Trim();
+if (start.size()>60) start = start.Left(60) + wxString::FromUTF8("…");
+wxGetApp().SayText(U(format(GetTranslation("AgentMessageCopied"), U(start))));
+}
+
+void AgentDialog::ShowMenu (wxWindow* win, const wxPoint& pos, bool page, size_t entry, const wxString& selection) {
 wxMenu menu;
+if (page) {
 menu.Append(wxID_COPY);
 menu.Append(wxID_SELECTALL);
+menu.Enable(wxID_COPY, !selection.empty());
+}
+bool known = entry<transcript.GetEntries().size();
+menu.Append(IDM_AGENT_COPY_MESSAGE, MSG(known? "AgentCopyMessage" : "AgentCopyLastAnswer"));
 menu.AppendSeparator();
 menu.Append(IDM_AGENT_SAVE, MSG("AgentSave") + "\tCtrl+S");
 menu.Append(IDM_AGENT_SAVE_AS, MSG("AgentSaveAs") + "...\tCtrl+Shift+S");
@@ -532,11 +650,25 @@ menu.Append(IDM_AGENT_CANCEL, MSG("AgentCancel") + "\tShift+Esc");
 menu.AppendSeparator();
 menu.Append(IDM_AGENT_CLOSE, MSG("AgentClose"));
 menu.Enable(IDM_AGENT_CANCEL, IsBusy());
-editor->PopupMenu(&menu);
-}
+int id = win->GetPopupMenuSelectionFromUser(menu, pos);
+switch(id){
+case wxID_NONE: break;
+case wxID_COPY: SetClipboardText(selection); break;
+case wxID_SELECTALL: view->SelectAll(); break;
+case IDM_AGENT_COPY_MESSAGE: CopyMessage(entry); break;
+default: DoAction(id, page); break;
+}}
 
-void AgentDialog::OnMenuAction (wxCommandEvent& e) {
-switch(e.GetId()){
+void AgentDialog::DoAction (int id, bool fromPage) {
+switch(id){
+case IDM_AGENT_SEND: SendInput(); break;
+case IDM_AGENT_MENU:
+menuButton->SetFocus();
+ShowMenu(menuButton, wxPoint(0, menuButton->GetClientSize().y), false);
+break;
+case IDM_AGENT_FOCUS_PROMPT: prompt->SetFocus(); break;
+case IDM_AGENT_NEXT_PANE: SwitchPane(true); break;
+case IDM_AGENT_PREVIOUS_PANE: SwitchPane(false); break;
 case IDM_AGENT_CLEAR:
 ClearAgent();
 wxGetApp().SayText(MSG("AgentCleared"));
@@ -550,5 +682,4 @@ if (IsBusy()) wxBell();
 else OpenConversation();
 break;
 case IDM_AGENT_CLOSE: CloseAgent(); break;
-default: e.Skip(); break;
 }}

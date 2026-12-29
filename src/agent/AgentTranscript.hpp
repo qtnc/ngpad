@@ -5,8 +5,9 @@
 #include<vector>
 
 // Display journal of a conversation: what is shown in the window, saved with the conversation to show it identically when it is opened again.
-// Each entry is {"kind": "prompt"|"answer"|"error"|"info"|"tool", "text": ..., "stats": ...}, and is designated by its number.
-// Knows nothing about how the entries are displayed.
+// Each entry is {"kind": "prompt"|"answer"|"error"|"info"|"tool", "text": ..., "stats": ..., "time": ...}, and is designated by its number.
+// The time is in UTC, for example 2026-12-29T16:25:00Z. It is missing in old conversations.
+// Knows nothing about the control which displays the entries.
 class AgentTranscript {
 private:
 nlohmann::json entries = nlohmann::json::array();
@@ -18,7 +19,11 @@ size_t FindLastPrompt () const;
 public:
 static constexpr size_t NONE = static_cast<size_t>(-1);
 
+// Title of an entry, with its date if known (agent_date_format in config.ini); empty for outputs of commands and tool calls, which belong to the prompt before them
+static wxString GetTitle (const nlohmann::json& entry);
 const nlohmann::json& GetEntries () const { return entries; }
+// Everything as Markdown, as written by the model, or as text, for an export
+wxString ToText (bool markdown) const;
 // Without the exchange in progress
 nlohmann::json GetCompletedEntries () const;
 // Return the new entry; the reference is valid until the next modification
