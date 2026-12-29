@@ -22,7 +22,7 @@ Notes de travail pour l'ajout d'agents IA dans l'éditeur. À relire avant de re
 - **Fichier déjà ouvert** : lecture ET écriture dans le contenu de l'éditeur (`FindEditor()`, `ReplaceAndPushUndoState`), sans enregistrement automatique. Fichier fermé : lecture / écriture sur disque (`LoadFile` / `SaveFile` + editorconfig). La confirmation indique lequel des deux cas s'applique.
 - **Messages de l'assistant gardés tels quels** dans l'historique (tous les champs renvoyés, dont le raisonnement), pour les renvoyer sans perte. Raisonnement non affiché. Voir « Avancement ».
 - **Pas de streaming** : on attend la réponse complète.
-- **Markdown** affiché tel quel. Vue web prévue (voir « Prochaines étapes », point 5).
+- **Markdown** affiché tel quel. Vue web prévue (voir « Prochaines étapes », point 5b).
 - **Configuration** dans `config/agents.json` (application portable). Plus tard éventuellement : recherche dans %APPDATA% d'abord, et variables d'environnement dans la config avec la syntaxe `${env:NOM}`. Pas prioritaire tant qu'on n'utilise pas de vraies clés API.
 - API : format OpenAI `chat/completions` (champ `api` prévu pour d'autres formats plus tard, ex. Anthropic).
 - JSON : nlohmann (déjà présent dans le projet).
@@ -283,6 +283,11 @@ Menu contextuel (pas de barre de menus dans le dialogue) : copier, tout sélecti
 
 Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Chacune fera l'objet d'une discussion séparée. 1, 2 et 3 faits le 2026-12-11 (voir « Avancement ») ; 4 et 5 pas commencés.
 
+**Ordre décidé le 2026-12-29** (chaque étape dans un nouveau contexte séparé) :
+1. **5a** : `App::SayText` par notification UI Automation (petite étape indépendante, à faire en tout premier).
+2. **5b** : plan détaillé de la refonte de la fenêtre d'agent avec la vue web Edge (discussion d'abord, pas de code avant validation).
+3. Refonte elle-même, selon ce plan. Le point 4 (images) sera replacé à ce moment-là.
+
 ### 1. Variables de conversation et `contextFiles`
 - Deux moments de substitution :
   - **au chargement** (inchangé) : `${env:NOM}`, `${file:chemin}` (relatif au dossier de `agents.json`, erreur si illisible : sert aussi aux clés API) ;
@@ -327,12 +332,45 @@ Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Cha
 - Interface : commande « Joindre... », collage d'image depuis le presse-papiers, annonce du nombre de pièces jointes, liste / retrait avant l'envoi.
 - Plus tard : images renvoyées par un outil (non acceptées dans un message `tool` au format chat ; contournement habituel : message utilisateur ajouté).
 
-### 5. Vue web pour les messages
+### 5a. `App::SayText` par notification UI Automation (à faire en premier)
+- But : annonces entendues quelle que soit la fenêtre active de NGPad et le contrôle qui a le focus, vue web comprise. Aujourd'hui, `SayText` modifie un label caché de la fenêtre principale : rien n'est entendu quand une autre fenêtre (agent) est active.
+- Remplacer partout, sans option de configuration. **Supprimer les deux labels cachés** `liveRegionPolite` / `liveRegionAssertive` (`App.hpp`, `App::OnInit`, `App::SayText`) ; pas de zone live en repli (sans l'API, avant Windows 10 1709 : pas d'annonce).
+- **Garder** `LiveRegion.hpp` / `WinLiveRegion.cpp` : `FindReplaceDialog` s'en sert pour son label de résultat, qui est visible. Seul l'include d'`App.cpp` devient inutile.
+- Code qui marche, à reprendre : `RaiseUiaNotification` dans la branche `test-agent-webview` (`git show test-agent-webview:src/agent/AgentWebViewTest.cpp`). `UiaHostProviderFromHwnd` + `UiaRaiseNotificationEvent`, cherchées à l'exécution dans `uiautomationcore.dll` (pas de bibliothèque d'import dans MinGW).
+- À régler :
+  - fenêtre émettrice : dans le test, c'était le dialogue actif lui-même. Prendre la fenêtre active de NGPad, sinon la fenêtre principale ; vérifier le cas des dialogues modaux et celui où NGPad n'est pas au premier plan ;
+  - `interrupt` : `NotificationProcessing_ImportantMostRecent` (1) si vrai, sinon `NotificationProcessing_All` (2, seule valeur essayée). Ne pas perdre de texte dans la console, qui envoie beaucoup de morceaux à la suite (`LiveTextAppender::Append`) ;
+  - signature inchangée (`PluginInterface.hpp`, `app.sayText` en Lua) ; vérifier de quels threads `SayText` est appelée.
+- À écouter ensuite, avec JAWS et NVDA : fenêtre d'agent (départ, outils, réponse après Maj+Entrée), console Lua et commandes, éditeur (`TextEditor.cpp`, `TextView.cpp`), script Lua avec et sans `interrupt`.
+
+### 5b. Vue web pour les messages
+- **Décidé** : moteur Edge (WebView2) seulement, IE écarté. À préciser dans le plan :
+  - repli sur le `wxTextCtrl` actuel si WebView2 manque (proposé, pas encore validé) ;
+  - emplacement et distribution de `WebView2Loader.dll`, et effet voulu ou non sur `WebViewDialog` ;
+  - relais des raccourcis depuis la page (accélérateurs, Alt+lettre, Maj+Échap...), sortie par Tab, F6 ;
+  - sécurité : le contenu vient du modèle (HTML brut désactivé dans md4c, pas de scripts ni d'images distantes, liens ouverts dans le navigateur) ;
+  - streaming, avec option pour le désactiver ; annoncer le début et la fin, pas chaque morceau ; revérifier la position de lecture ;
+  - prompt dans un contrôle séparé : ce que deviennent `AgentEditor`, la navigation entre messages et les conversations enregistrées.
 - Acquis (tests précédents de l'utilisateur) : vue web IE et Edge (WebView2, paquets déjà téléchargés) utilisables avec les lecteurs d'écran, quand elle occupe toute la fenêtre.
 - **À tester d'abord** avec un dialogue bidon (zone de prompt `wxTextCtrl` + vue web + bouton qui ajoute un faux message avec titres, liste, tableau, code), avec NVDA et JAWS :
   - passage du focus entre la vue web et les contrôles natifs de la même fenêtre (Tab / Shift+Tab, F6, raccourci explicite), dans les deux sens ; avec WebView2, Tab peut rester piégé dans la page ;
   - retour au bon endroit après Alt+Tab ;
   - ajout de contenu par `RunScript` (jamais `SetPage`, qui ramène en haut) : le tampon virtuel du lecteur d'écran est-il mis à jour, la position de lecture conservée ? Annonce par `SayText` ou région `aria-live`.
+- Dialogue de test en place le 2026-12-29 (`AgentWebViewTest.cpp`, compilation debug seulement), **conservé dans la branche `test-agent-webview`, à ne pas fusionner** : menu « ? » de `NGPadd.exe`, Ctrl+Shift+F11 (Edge) et Ctrl+Shift+F12 (IE). Constaté par script (UI Automation, sans juger le lecteur d'écran) :
+  - Edge : les touches tapées dans la page n'arrivent jamais à wxWidgets ; la page doit les signaler (`postMessage`), y compris pour sortir avec Tab. Avec cela, F6, Ctrl+1 / Ctrl+2, Tab / Shift+Tab et le retour après changement de fenêtre fonctionnent ; l'ajout par script ne déplace pas le focus.
+  - IE : `SetFocus` s'arrête à la fenêtre hôte ; il faut le donner directement à la fenêtre `Internet Explorer_Server`. Tab sort tout de suite de la page, sans passer par les liens.
+  - `WebView2Loader.dll` à côté de l'exécutable ferait passer `WebViewDialog` (`Dialogs.webViewBox`) d'IE à Edge (moteur par défaut de wx) ; il est donc dans `webview2/` (ignoré par git, copié de `WXWidgets/3rdparty/WebView2/build/native/x64`) et chargé seulement par le test. Une fois chargé, il vaut pour tout le processus.
+- Premiers essais de l'utilisateur avec JAWS (2026-12-29) :
+  - **IE** : rien n'est lisible avant un clic dans la zone → moteur à écarter pour les agents.
+  - **Edge** : lecture et touches de navigation (H, T, L...) normales ; F6 conserve le curseur virtuel ; Alt+Tab restaure le focus sans aide de notre part (case retirée du test) ; Tab / Maj+Tab passent entre liens et contrôles natifs.
+  - Tab sans script sort aussi de la page ; il y a seulement un arrêt de plus, sur le document lui-même. Le script l'évite.
+  - Les raccourcis Alt+lettre et les accélérateurs ne marchent pas depuis la page : il faudra les relayer.
+  - Aucune annonce entendue, ni `App::SayText` (zone live dans la fenêtre principale, qui n'est pas active : les annonces actuelles d'`AgentDialog` sont donc probablement muettes aussi), ni aria-live.
+- Deuxième série d'essais de l'utilisateur (lecteur d'écran non précisé ; NVDA à confirmer) :
+  - Position du curseur virtuel globalement conservée à l'arrivée d'un message. Le **streaming** devient envisageable, avec une option de configuration pour le désactiver.
+  - Zone live native : entendue seulement si le focus est dans un contrôle natif. aria-live : seulement s'il est dans la page. **Notification UI Automation et `ariaNotify` : entendues dans tous les cas.**
+  - Décidé : notification UI Automation native partout, sans option de choix (voir 5a).
+  - Non expliqué : « Réponse reçue » entendu avec Alt+5 mais jamais avec Ctrl+3 (même code ensuite). Bip de 60 ms jamais entendu.
 - Rendu : Markdown → HTML côté C++ avec **md4c** (petit, MIT, CommonMark + tableaux GFM) plutôt qu'une bibliothèque JS.
 - Le `transcript` garde la source : enregistrement et export `.md` inchangés ; `/undo` / `/retry` = retrait de nœuds DOM ; navigation entre messages = un titre par message (touche H en mode navigation) ; commande « copier en Markdown ».
 - Étape intermédiaire possible : garder le `wxTextCtrl` et ajouter « afficher ce message en HTML » dans le `WebViewDialog` existant.
