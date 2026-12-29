@@ -9,6 +9,7 @@
 #include "../agent/AgentConfig.hpp"
 #include "../agent/AgentSession.hpp"
 #include "../agent/AgentConversation.hpp"
+#include "../agent/AgentWebViewTest.hpp"
 #include "../common/SingleChoiceDialog.hpp"
 #include "../text/FindReplaceDialog.hpp"
 #include "../text/TreeJumpListDialog.hpp"
@@ -413,6 +414,10 @@ case IDM_LUA_CONSOLE: ShowOrCreateLuaConsole(); break;
 case IDM_FILE_TREE: ShowFileTree(); break;
 case IDM_OPEN_AGENT: OnOpenAgentDialog(); break;
 case IDM_OPEN_AGENT_CONVERSATION: OnOpenAgentConversation(); break;
+#ifdef DEBUG
+case IDM_TEST_WEBVIEW_EDGE: OpenAgentWebViewTest(mainWindow, true); break;
+case IDM_TEST_WEBVIEW_IE: OpenAgentWebViewTest(mainWindow, false); break;
+#endif
 default:  
 auto view = static_cast<AbstractView*>(docManager->GetCurrentView());
 auto doc = static_cast<AbstractDocument*>(docManager->GetCurrentDocument());
@@ -882,6 +887,8 @@ auto help = new wxMenu();
 help->Append(wxID_ABOUT);
 #ifdef DEBUG
 help->Append(IDM_TEST, "Test item\tF11");
+help->Append(IDM_TEST_WEBVIEW_EDGE, "Test web view Edge\tCtrl+Shift+F11");
+help->Append(IDM_TEST_WEBVIEW_IE, "Test web view IE\tCtrl+Shift+F12");
 #endif
 help->SetClientObject(new StringClientData("help"));
 menubar->Append(help, "?");
