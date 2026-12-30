@@ -4,6 +4,7 @@
 #include "AgentTools.hpp"
 #include "AgentModels.hpp"
 #include "AgentStream.hpp"
+#include "AgentAttachment.hpp"
 #include "../common/HttpStream.hpp"
 #include <wx/webrequest.h>
 #include<functional>
@@ -102,8 +103,8 @@ const std::string& GetSystemPrompt ();
 // Replace the conversation by a saved one. Lua globals and session grants of the previous one are forgotten.
 // systemPrompt: the one saved with the conversation, reused as is; null to compute it again at the next request
 bool Restore (const nlohmann::json& messages, const TokenUsage& total, const nlohmann::json& systemPrompt = nullptr);
-bool UndoLastExchange (wxString* prompt = nullptr);
-bool Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback = nullptr, const TextCallback& textCallback = nullptr);
+bool UndoLastExchange (wxString* prompt = nullptr, AgentAttachments* attachments = nullptr);
+bool Send (const wxString& prompt, const AgentAttachments& attachments, const ResponseCallback& callback, const ToolCallCallback& toolCallback = nullptr, const TextCallback& textCallback = nullptr);
 // The callback is called at once if the list is in the cache. Otherwise the session is busy until the answer of the server.
 void ListModels (const ModelListCallback& callback, bool forceRefresh = false);
 // Get the list in background if it isn't in the cache, to know what the models can do. The session isn't busy meanwhile.

@@ -118,11 +118,13 @@ usage = TokenUsage();
 return true;
 }
 
-bool AgentSession::UndoLastExchange (wxString* prompt) {
+bool AgentSession::UndoLastExchange (wxString* prompt, AgentAttachments* attachments) {
 if (IsBusy()) return false;
 for (size_t i=messages.size(); i-->0; ) {
 if (messages[i].value("role", "")!="user") continue;
-if (prompt) *prompt = U(messages[i].value("content", ""));
+json content = messages[i].value("content", json());
+if (prompt) *prompt = U(GetContentText(content));
+if (attachments) *attachments = GetContentAttachments(content);
 messages.erase(messages.begin() +i, messages.end());
 return true;
 }
@@ -232,7 +234,10 @@ const std::string& systemPrompt = GetSystemPrompt();
 if (!tools.empty()) body["tools"] = tools;
 json msgs = json::array();
 if (!systemPrompt.empty()) msgs.push_back({ {"role", "system"}, {"content", systemPrompt} });
-for (auto& m: messages) msgs.push_back(m);
+for (auto& m: messages) {
+msgs.push_back(m);
+if (m.contains("content") && m["content"].is_array()) msgs.back()["content"] = SimplifyContent(m["content"]);
+}
 body["messages"] = msgs;
 if (config.temperature>=0) body["temperature"] = config.temperature;
 if (config.maxTokens>0) body["max_tokens"] = config.maxTokens;
@@ -336,7 +341,7 @@ stream = response;
 return true;
 }
 
-bool AgentSession::Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback, const TextCallback& textCallback) {
+bool AgentSession::Send (const wxString& prompt, const AgentAttachments& attachments, const ResponseCallback& callback, const ToolCallCallback& toolCallback, const TextCallback& textCallback) {
 if (IsBusy()) return false;
 cancelled = std::make_shared<std::atomic<bool>>(false);
 exchangeStart = messages.size();
@@ -347,7 +352,7 @@ pendingCallback = callback;
 pendingToolCallback = toolCallback;
 pendingTextCallback = textCallback;
 stream = nullptr;
-messages.push_back({ {"role", "user"}, {"content", U(prompt)} });
+messages.push_back({ {"role", "user"}, {"content", MakeMessageContent(U(prompt), attachments)} });
 bool started = SendChatRequest();
 if (!started) messages.erase(messages.begin() +exchangeStart, messages.end());
 return started;

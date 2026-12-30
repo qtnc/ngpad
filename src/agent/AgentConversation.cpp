@@ -2,6 +2,7 @@
 #include "AgentConfig.hpp"
 #include "AgentSession.hpp"
 #include "AgentTranscript.hpp"
+#include "AgentAttachment.hpp"
 #include "../app/App.hpp"
 #include "../common/println.hpp"
 #include <wx/filename.h>
@@ -99,10 +100,11 @@ return info.root.empty()? info.root : wxFileName::DirName(info.root).GetPath(wxP
 std::string MakeConversationPreview (const json& messages) {
 for (auto& m: messages) {
 if (!m.is_object() || !m.contains("role") || m["role"]!="user") continue;
-if (!m.contains("content") || !m["content"].is_string()) return "";
+if (!m.contains("content")) return "";
 std::string result;
 bool space = false;
-for (char c: m["content"].get_ref<const std::string&>()) {
+const std::string text = GetContentText(m["content"]);
+for (char c: text) {
 if (static_cast<unsigned char>(c)<=' ') {
 space = !result.empty();
 continue;

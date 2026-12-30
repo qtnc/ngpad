@@ -20,6 +20,7 @@ int maxResultChars = 50000;
 int commandTimeout = 60; // Seconds
 int commandMaxTimeout = 600;
 int contextFileMaxChars = 20000; // Maximum size of each file of contextFiles added to the system prompt, in bytes
+int attachmentMaxBytes = 20000000; // Maximum size of each file attached to a message
 };
 
 // Default: the built-in permission of the tool (allow for tools without side effects, ask for the others)

@@ -3,6 +3,7 @@
 #include "../common/wxUtils.hpp"
 #include "nlohmann/json.hpp"
 #include "AgentTranscript.hpp"
+#include "AgentAttachment.hpp"
 #include "AgentWebView.hpp"
 #include "AgentConversationList.hpp"
 #include <wx/timer.h>
@@ -14,10 +15,12 @@ private:
 AgentConversationList* list = nullptr;
 std::unique_ptr<AgentWebView> view;
 wxTextCtrl* prompt = nullptr;
-wxButton *sendButton = nullptr, *stopButton = nullptr, *modelButton = nullptr, *effortButton = nullptr, *menuButton = nullptr;
+wxButton *sendButton = nullptr, *stopButton = nullptr, *attachButton = nullptr, *modelButton = nullptr, *effortButton = nullptr, *menuButton = nullptr;
 wxWindow* lastFocus = nullptr; // Control which has the focus, or will have it again when the window becomes active
 std::unique_ptr<struct AgentSession> session;
 AgentTranscript transcript;
+AgentAttachments attachments; // Will be sent with the next message
+int pastedImages = 0; // To name them
 wxTimer partialTimer; // Runs between two updates of the answer being received
 bool answerStarted = false; // Announced once per exchange
 wxString defaultTitle, customTitle;
@@ -27,7 +30,7 @@ bool autoSaveErrorShown = false;
 wxDateTime openedDate; // Date of the conversation when it was opened, for old files whose messages have no date
 
 // Add an entry to the journal and show it
-void AddEntry (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString, const std::string& reasoning = "");
+void AddEntry (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString, const std::string& reasoning = "", const nlohmann::json& attachments = nullptr);
 // path: file where the conversation will be written
 nlohmann::ordered_json BuildConversationData (const wxString& path);
 bool WriteConversation (const wxString& path, bool automatic, wxString& error);
@@ -43,7 +46,15 @@ void UpdateButtons ();
 void DoAction (int id, bool fromPage = false);
 void SendInput ();
 // After a failure, the prompt can be corrected or sent again
-void RestorePrompt (const wxString& text);
+void RestorePrompt (const wxString& text, const AgentAttachments& sent);
+// Attachments of the next message
+void AttachFiles (const wxArrayString& paths);
+void ChooseAttachments ();
+// Add files, or remove those already there
+void ShowAttachMenu ();
+void SayAttachments ();
+// Attach the files or the image of the clipboard; false if it contains neither, or if it contains text
+bool PasteAttachments ();
 // Return a message if the reasoning level went back to the default, because the new model doesn't have it; empty otherwise
 wxString SetModel (const std::string& model);
 void SwitchPane (bool forward);
@@ -73,8 +84,8 @@ void ShowAgent (bool focusPrompt = true);
 bool IsBusy ();
 // save: false to abandon the current conversation, when its file was deleted
 void ClearAgent (bool save = true);
-void Send (const wxString& prompt);
-void SendPrompt (const wxString& prompt);
+void Send (const wxString& prompt, const AgentAttachments& attachments = {});
+void SendPrompt (const wxString& prompt, const AgentAttachments& attachments = {});
 void ExecuteCommand (const wxString& name, const wxString& arg);
 void ChangeModel (const wxString& name);
 void ChangeEffort (const wxString& arg);

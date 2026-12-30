@@ -8,6 +8,8 @@
 #include <wx/filedlg.h>
 #include <wx/file.h>
 #include <wx/filename.h>
+#include <wx/clipbrd.h>
+#include <wx/image.h>
 #include<algorithm>
 
 // Minimum time between two updates of an answer being received, in milliseconds: a screen reader has to read the page again each time
@@ -104,11 +106,12 @@ sizer->Add(prompt, 0, wxALL | wxEXPAND, 5);
 auto row = new wxBoxSizer(wxHORIZONTAL);
 sendButton = new wxButton(this, IDM_AGENT_SEND, MSG("AgentSend"));
 stopButton = new wxButton(this, IDM_AGENT_CANCEL, MSG("AgentStopButton"));
+attachButton = new wxButton(this, IDM_AGENT_ATTACH, MSG("AgentAttachButton"));
 // Their labels are completed by UpdateButtons
 modelButton = new wxButton(this, IDM_AGENT_MODEL, MSG("AgentModelButton"));
 effortButton = new wxButton(this, IDM_AGENT_EFFORT, MSG("AgentEffortButton"));
 menuButton = new wxButton(this, IDM_AGENT_MENU, MSG("AgentMenu"));
-for (auto btn: { sendButton, stopButton, modelButton, effortButton, menuButton }) row->Add(btn, 0, wxALL, 5);
+for (auto btn: { sendButton, stopButton, attachButton, modelButton, effortButton, menuButton }) row->Add(btn, 0, wxALL, 5);
 sizer->Add(row);
 SetSizer(sizer);
 SetSize(FromDIP(wxSize(1080, 600)));
@@ -168,7 +171,7 @@ if (label.StartsWith("&", &rest) || !(rest = label.AfterFirst('&')).empty()) sho
 };
 addMnemonic(MSG("AgentListLabel"), IDM_AGENT_FOCUS_LIST);
 addMnemonic(MSG("AgentPromptLabel"), IDM_AGENT_FOCUS_PROMPT);
-for (auto btn: { sendButton, stopButton, modelButton, effortButton, menuButton }) addMnemonic(btn->GetLabel(), btn->GetId());
+for (auto btn: { sendButton, stopButton, attachButton, modelButton, effortButton, menuButton }) addMnemonic(btn->GetLabel(), btn->GetId());
 view->SetShortcuts(shortcuts);
 }
 
@@ -203,7 +206,7 @@ update(effortButton, !levels.empty());
 auto setLabel = [this](wxButton* btn, const char* key, const std::string& value){
 wxString text = U(value);
 text.Replace("&", "&&");
-wxString label = U(format(GetTranslation(key), U(text)));
+wxString label = value.empty()? MSG(key) : wxString(U(format(GetTranslation(key), U(text))));
 if (btn->GetLabel()==label) return;
 btn->SetLabel(label);
 btn->InvalidateBestSize();
@@ -211,6 +214,8 @@ Layout();
 };
 setLabel(modelButton, "AgentModelButton", session->GetModel().empty()? GetTranslation("AgentEffortDefault") : session->GetModel());
 setLabel(effortButton, "AgentEffortButton", GetEffortName(session->GetActiveEffort()));
+if (attachments.empty()) setLabel(attachButton, "AgentAttachButton", "");
+else setLabel(attachButton, "AgentAttachButtonCount", std::to_string(attachments.size()));
 }
 
 void AgentDialog::SendInput () {
@@ -226,14 +231,111 @@ wxBell();
 return;
 }
 prompt->Clear();
-Send(text);
+// Commands don't use the attachments, which stay for the next message
+AgentAttachments sent;
+if (!wxString(text).Trim(false).StartsWith("/")) sent.swap(attachments);
+Send(text, sent);
 }
 
-void AgentDialog::RestorePrompt (const wxString& text) {
+void AgentDialog::RestorePrompt (const wxString& text, const AgentAttachments& sent) {
 // Another one may have been started in the meantime
 if (!prompt->IsEmpty()) return;
 prompt->SetValue(text);
 prompt->SetInsertionPointEnd();
+if (attachments.empty()) attachments = sent;
+}
+
+void AgentDialog::SayAttachments () {
+wxString line = AgentTranscript::GetAttachmentLine({ {"attachments", GetAttachmentNames(attachments)} });
+wxGetApp().SayText(line.empty()? MSG("AgentNoAttachment") : line);
+}
+
+void AgentDialog::AttachFiles (const wxArrayString& paths) {
+wxString errors;
+size_t before = attachments.size();
+{
+wxBusyCursor wait;
+for (auto& path: paths) {
+AgentAttachment attachment;
+wxString error;
+if (AgentAttachment::FromFile(path, session->GetConfig().limits.attachmentMaxBytes, attachment, error)) attachments.push_back(attachment);
+else errors << (errors.empty()? "" : "\n") << error;
+}}
+UpdateButtons();
+if (!errors.empty()) wxMessageBox(errors, MSG("Error"), wxICON_ERROR | wxOK, this);
+prompt->SetFocus();
+if (attachments.size()>before) SayAttachments();
+}
+
+void AgentDialog::ChooseAttachments () {
+// An empty directory is the last one used by the system
+wxFileDialog fd(this, MSG("AgentAttachFiles"), attachments.empty()? GetRoot() : wxString(), wxEmptyString, wxFileSelectorDefaultWildcardStr, wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+if (wxID_OK!=fd.ShowModal()) return;
+wxArrayString paths;
+fd.GetPaths(paths);
+AttachFiles(paths);
+}
+
+void AgentDialog::ShowAttachMenu () {
+if (attachments.empty()) {
+ChooseAttachments();
+return;
+}
+enum { ID_REMOVE_ALL = 1, ID_REMOVE };
+wxMenu menu;
+menu.Append(IDM_AGENT_ATTACH_FILES, MSG("AgentAttachFiles") + "...");
+menu.AppendSeparator();
+for (size_t i=0; i<attachments.size(); i++) {
+wxString name = U(attachments[i].name);
+name.Replace("&", "&&");
+menu.Append(ID_REMOVE + i, U(format(GetTranslation("AgentAttachRemove"), U(name))));
+}
+if (attachments.size()>1) menu.Append(ID_REMOVE_ALL, MSG("AgentAttachRemoveAll"));
+attachButton->SetFocus();
+int id = attachButton->GetPopupMenuSelectionFromUser(menu, wxPoint(0, attachButton->GetClientSize().y));
+if (id==wxID_NONE) return;
+if (id==IDM_AGENT_ATTACH_FILES) {
+ChooseAttachments();
+return;
+}
+if (id==ID_REMOVE_ALL) attachments.clear();
+else attachments.erase(attachments.begin() + (id - ID_REMOVE));
+UpdateButtons();
+SayAttachments();
+}
+
+bool AgentDialog::PasteAttachments () {
+auto& cb = *wxClipboard::Get();
+wxArrayString paths;
+wxImage image;
+{
+if (!cb.Open()) return false;
+finally __f([&](){ cb.Close(); });
+// Many programs give an image of the text in addition to the text itself
+if (cb.IsSupported(wxDF_UNICODETEXT) || cb.IsSupported(wxDF_TEXT)) return false;
+if (cb.IsSupported(wxDF_FILENAME)) {
+wxFileDataObject files;
+if (cb.GetData(files)) paths = files.GetFilenames();
+}
+else if (cb.IsSupported(wxDF_BITMAP)) {
+wxBitmapDataObject bitmap;
+if (cb.GetData(bitmap) && bitmap.GetBitmap().IsOk()) image = bitmap.GetBitmap().ConvertToImage();
+}}
+if (!paths.empty()) {
+AttachFiles(paths);
+return true;
+}
+if (!image.IsOk()) return false;
+AgentAttachment attachment;
+wxString error;
+if (AgentAttachment::FromImage(image, format("image-{}.png", pastedImages +1), session->GetConfig().limits.attachmentMaxBytes, attachment, error)) {
+pastedImages++;
+attachments.push_back(attachment);
+UpdateButtons();
+SayAttachments();
+}
+else wxMessageBox(error, MSG("Error"), wxICON_ERROR | wxOK, this);
+return true;
 }
 
 void AgentDialog::SwitchPane (bool forward) {
@@ -296,13 +398,13 @@ if (m==current) text << " " << MSG("AgentCurrentModel");
 return text;
 }
 
-void AgentDialog::AddEntry (const std::string& kind, const wxString& text, const wxString& stats, const std::string& reasoning) {
-view->ShowEntry(transcript.Add(kind, text, stats, reasoning));
+void AgentDialog::AddEntry (const std::string& kind, const wxString& text, const wxString& stats, const std::string& reasoning, const nlohmann::json& attachments) {
+view->ShowEntry(transcript.Add(kind, text, stats, reasoning, attachments));
 }
 
-void AgentDialog::Send (const wxString& prompt) {
+void AgentDialog::Send (const wxString& prompt, const AgentAttachments& attachments) {
 if (!session) return;
-AddEntry("prompt", prompt);
+AddEntry("prompt", prompt, wxEmptyString, "", GetAttachmentNames(attachments));
 wxString text = prompt;
 text.Trim(true).Trim(false);
 if (text.StartsWith("/")) {
@@ -310,7 +412,7 @@ wxString name = text.Mid(1).BeforeFirst(' '), arg = text.Mid(1).AfterFirst(' ');
 arg.Trim(false);
 ExecuteCommand(name.Lower(), arg);
 }
-else SendPrompt(prompt);
+else SendPrompt(prompt, attachments);
 UpdateButtons();
 }
 
@@ -332,7 +434,7 @@ answerStarted = true;
 wxGetApp().SayText(U(format(GetTranslation("AgentAnswerStarted"), session->GetConfig().name)));
 }
 
-void AgentDialog::SendPrompt (const wxString& prompt) {
+void AgentDialog::SendPrompt (const wxString& prompt, const AgentAttachments& attachments) {
 auto& app = wxGetApp();
 wxString name = U(session->GetConfig().name);
 transcript.BeginExchange();
@@ -341,7 +443,7 @@ auto onToolCall = [this](const std::string& toolName, const nlohmann::json& args
 AddEntry("tool", FormatToolCall(toolName, args, result));
 wxGetApp().SayText(U(format(GetTranslation("AgentToolCallSay"), toolName)));
 };
-bool sent = session->Send(prompt, [this, name, prompt](bool success, const wxString& text){
+bool sent = session->Send(prompt, attachments, [this, name, prompt, attachments](bool success, const wxString& text){
 auto& app = wxGetApp();
 partialTimer.Stop();
 transcript.EndExchange(success);
@@ -354,7 +456,7 @@ else {
 std::string partial = session->GetPartialText();
 if (!trim_copy(partial).empty()) AddEntry("partial", U(partial));
 AddEntry("error", text);
-RestorePrompt(prompt);
+RestorePrompt(prompt, attachments);
 app.SayText(name + ": " + text);
 }
 AutoSave();
@@ -363,7 +465,7 @@ if (sent) app.SayText(MSG("AgentThinking"));
 else {
 transcript.EndExchange(false);
 AddEntry("error", MSG("AgentSendFailed"));
-RestorePrompt(prompt);
+RestorePrompt(prompt, attachments);
 }}
 
 void AgentDialog::ExecuteCommand (const wxString& name, const wxString& arg) {
@@ -540,14 +642,15 @@ AutoSave();
 
 void AgentDialog::UndoLastExchange (bool retry) {
 wxString prompt;
-if (!transcript.HasExchange() || !session->UndoLastExchange(&prompt)) {
+AgentAttachments sent;
+if (!transcript.HasExchange() || !session->UndoLastExchange(&prompt, &sent)) {
 AddEntry("info", MSG("AgentNothingToUndo"));
 wxGetApp().SayText(MSG("AgentNothingToUndo"));
 return;
 }
 // Removes the last exchange and everything written after it, including this command
 view->TruncateFrom(transcript.RemoveLastExchange());
-if (retry) Send(prompt);
+if (retry) Send(prompt, sent);
 else wxGetApp().SayText(MSG("AgentUndone"));
 }
 
@@ -672,9 +775,9 @@ static nlohmann::json BuildTranscriptFromMessages (const nlohmann::json& message
 nlohmann::json t = nlohmann::json::array();
 for (auto& m: messages) {
 std::string role = m.value("role", "");
-std::string content = m.contains("content") && m["content"].is_string()? m["content"].get<std::string>() : "";
+std::string content = m.contains("content")? GetContentText(m["content"]) : "";
 bool hasToolCalls = m.contains("tool_calls") && m["tool_calls"].is_array() && !m["tool_calls"].empty();
-if (role=="user") t.push_back({ {"kind", "prompt"}, {"text", content} });
+if (role=="user") t.push_back({ {"kind", "prompt"}, {"text", content}, {"attachments", GetAttachmentNames(GetContentAttachments(m.value("content", nlohmann::json())))} });
 else if (role=="assistant" && !content.empty()) t.push_back({ {"kind", hasToolCalls? "step" : "answer"}, {"text", content} });
 }
 return t;
@@ -779,6 +882,7 @@ int key = e.GetKeyCode(), mod = e.GetModifiers();
 if (list->HandleKey(key, mod)) return;
 if (list->IsEditing()) e.Skip();
 else if (prompt->HasFocus() && (key==WXK_RETURN || key==WXK_NUMPAD_ENTER) && mod==wxMOD_CONTROL) SendInput();
+else if (prompt->HasFocus() && ((key=='V' && mod==wxMOD_CONTROL) || (key==WXK_INSERT && mod==wxMOD_SHIFT)) && PasteAttachments()) return;
 // Escape alone does nothing, to avoid closing the conversation by accident
 else if (key!=WXK_ESCAPE || mod!=wxMOD_NONE) e.Skip();
 }
@@ -832,6 +936,7 @@ menu.Enable(wxID_COPY, !selection.empty());
 bool known = entry<transcript.GetEntries().size();
 menu.Append(IDM_AGENT_COPY_MESSAGE, MSG(known? "AgentCopyMessage" : "AgentCopyLastAnswer"));
 menu.AppendSeparator();
+menu.Append(IDM_AGENT_ATTACH_FILES, MSG("AgentAttachFiles") + "...");
 menu.Append(IDM_AGENT_SAVE, MSG("AgentSave") + "\tCtrl+S");
 menu.Append(IDM_AGENT_SAVE_AS, MSG("AgentSaveAs") + "...\tCtrl+Shift+S");
 menu.Append(IDM_AGENT_OPEN, MSG("AgentOpenConversation") + "...\tCtrl+O");
@@ -855,6 +960,8 @@ default: DoAction(id, page); break;
 void AgentDialog::DoAction (int id, bool fromPage) {
 switch(id){
 case IDM_AGENT_SEND: SendInput(); break;
+case IDM_AGENT_ATTACH: ShowAttachMenu(); break;
+case IDM_AGENT_ATTACH_FILES: ChooseAttachments(); break;
 case IDM_AGENT_MENU:
 menuButton->SetFocus();
 ShowMenu(menuButton, wxPoint(0, menuButton->GetClientSize().y), false);

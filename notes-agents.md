@@ -325,6 +325,7 @@ Discutées le 2026-11-28, dans cet ordre (4 et 5 éventuellement inversés). Cha
 - Abandonnés : paramètre `raw` de `read_file` / `write_file`, outils binaires intégrés.
 
 ### 4. Images jointes
+**Fait le 2026-12-30, élargi à tous les fichiers : voir l'étape 9 de la refonte.** Ci-dessous, le plan d'origine.
 - Format OpenAI : `content` devient un tableau de parts (`text`, `image_url` avec `data:image/...;base64,...`). Nécessite un modèle avec vision (à vérifier pour le serveur de test).
 - À adapter (tout suppose aujourd'hui que `content` est une chaîne) : affichage, `transcript`, `Restore` sans transcript, `/retry`, `/undo`, export Markdown, tokens.
 - Taille : base64 enregistré dans le `.chat.json` → plafond et redimensionnement (`wxImage`).
@@ -385,7 +386,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étapes 1 à 7 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 à 9 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
@@ -548,7 +549,16 @@ Chacune compile et se teste seule :
    - Annuler n'attend plus la fin annoncée par la requête (`WebRequester::Abort`). `WebRequester` traite aussi `State_Unauthorized` : une erreur 401 « Basic » bloquait la requête pour toujours.
    - Vérifié par script sur un bureau invisible, avec un faux serveur, avec Edge et avec IE (54 vérifications chacun, et les 49 de l'étape 6b) : nœuds déjà lus et sélection conservés, coupures, erreurs, 25 annulations de suite, fermeture en cours de réponse. Non vérifié : lecteurs d'écran, vrai serveur, HTTPS. Compilé en debug seulement.
    - Tests avec Edge en parallèle : un `WEBVIEW2_USER_DATA_FOLDER` par processus, sinon la page ne se charge pas sur un autre bureau.
-9. Images jointes (point 4) avec le bouton « Joindre ».
+9. **Pièces jointes : fait le 2026-12-30, essayé par l'utilisateur avec une image et un vrai serveur (DeepSeek Flash).** Bouton « Joindre », pour n'importe quel fichier et pas seulement les images (demandé par l'utilisateur).
+   - **Pas de contrôle des capacités du modèle avant l'envoi** (idée de l'utilisateur) : les serveurs ne les annoncent pas tous. C'est en général le serveur, et non le modèle, qui refuse, par une erreur HTTP : le message et ses fichiers reviennent alors dans la zone de saisie. Certains serveurs ignorent sans rien dire ce qu'ils ne connaissent pas : le nom du fichier est donc toujours envoyé aussi comme texte.
+   - `AgentAttachment.*` : `content` devient un tableau ; la première partie est toujours le texte de l'utilisateur, puis chaque pièce jointe commence par une partie texte `Attached file: nom`. C'est ainsi que `/retry` et une conversation rouverte les retrouvent (`GetContentText`, `GetContentAttachments`). Un message sans texte n'est donc pas envoyé.
+   - Texte : lu comme par `read_file` (contenu de l'éditeur si le fichier est ouvert). Image : `image_url` ; son : `input_audio` ; vidéo : `video_url` (OpenRouter) ; reste : `file`. PNG, JPEG, GIF, WebP et PDF reconnus à leur contenu, les autres types à leur extension. BMP converti en PNG ; pas de redimensionnement.
+   - S'il n'y a que du texte, la requête contient une seule chaîne (`SimplifyContent`), pour les serveurs qui n'acceptent pas les tableaux. L'historique garde le tableau.
+   - Seule limite : `limits.attachmentMaxBytes` (20 Mo par fichier), car tout est enregistré en base64 dans le `.chat.json` et renvoyé à chaque requête.
+   - Journal : clé facultative `attachments` (noms seulement) de l'entrée `prompt`, affichée sous le message et exportée.
+   - Interface **(proposé)** : le bouton indique le nombre de fichiers ; s'il y en a, il ouvre un menu pour en ajouter ou en retirer. Ctrl+V dans le prompt joint les fichiers ou l'image du presse-papiers, sauf s'il contient aussi du texte. Les commandes laissent les pièces jointes pour le message suivant.
+   - Vérifié par script avec un faux serveur, avec Edge et avec IE (48 et 49 vérifications) : types de fichiers, requêtes, refus du serveur, `/undo`, `/retry`, réouverture, menu au clavier, collage. Non vérifié : autres types de fichiers avec un vrai serveur. Compilé en debug seulement.
+   - Pour tester sans toucher à l'écran ni au presse-papiers de l'utilisateur : lancer l'application dans une station de fenêtres à part (`CreateWindowStation`), et non seulement sur un autre bureau, qui partage le presse-papiers. Edge y fonctionne aussi. Le test écrit son adresse dans `agent-models.json` : la retirer ensuite.
 
 ### Modèles et raisonnement (étape 6b)
 Plan d'origine ; pour ce qui a été décidé ensuite et réalisé, voir l'étape 6b ci-dessus.

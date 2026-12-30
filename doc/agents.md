@@ -25,7 +25,7 @@ The window contains, from top to bottom and in the order of Tab:
 - the list of conversations, on the left (see List of conversations below);
 - the current conversation, shown as a web page;
 - the field where you write your message;
-- the buttons Send, Stop, Model, Effort and Menu.
+- the buttons Send, Stop, Attach, Model, Effort and Menu.
 
 When the window opens, the focus is in the message field. Write your message and press Ctrl+Enter, or the Send button; Enter alone inserts a new line.
 While the agent is working, you can prepare your next message, but not send it. The beginning of the work, the beginning of the answer and its end are announced by your screen reader, even if you are in another window. If the request fails or is cancelled, your message comes back to the field, unless you have started to write another one.
@@ -64,6 +64,26 @@ When the server gives the reasoning of the model, it is shown once the answer is
 When the server reports it, the number of tokens used is shown after the answer: input tokens (and, if the server indicates it, how many of them were read from the prompt cache) and output tokens. When the agent has called tools, an answer requires several requests: the counts are then summed over all of them. Since the whole conversation is sent again with each request, input tokens grow with the length of the conversation. The `/tokens` command shows the totals since the beginning of the conversation, including requests of exchanges which failed, were cancelled or removed with `/undo`; `/clear` resets them.
 
 The conversation is displayed with Microsoft Edge WebView2, which is normally present on Windows 10 and 11. If it is missing, or if `WebView2Loader.dll` isn't next to the application, the engine of Internet Explorer is used instead: everything works the same way, but some screen readers may read nothing until you click in the conversation. In this case, install the WebView2 runtime from the website of Microsoft.
+
+### Attaching files
+
+The Attach button, or Attach files in the menu, lets you choose one or several files to send with your next message. The button then shows how many files are attached; press it again to add other files, or to remove some. You can also paste, in the message field, files copied in the Windows explorer, or an image such as a screenshot. You must write a message to send with the files.
+
+Any file can be attached. NGPad doesn't check in advance whether the model can use it, as servers don't always tell it:
+
+File | How it is sent
+-----|-----
+Text, in any encoding supported by the editor | As text, after your message: it works with all models. If the file is open in the editor, its content in the editor is used, even if it isn't saved
+Image | As an image (`image_url`). PNG, JPEG, GIF and WebP images are sent as they are; BMP images are converted to PNG
+Audio | As a sound (`input_audio`)
+Video | As a video (`video_url`), a format specific to some services such as OpenRouter
+PDF, Office documents and any other file | As a file (`file`)
+
+- If the server refuses a file, its error is shown in the conversation, and your message and its files come back, so that you can remove the file or choose another model.
+- Some servers ignore what they don't know instead of refusing it. The name of each file is therefore also sent as text, so that the model can tell you that it hasn't received the content.
+- If you go on with a model which can't read the files already in the conversation, all requests may be refused: go back to the previous model, or remove the exchange with `/undo`.
+
+The files are saved inside the conversation, and sent again with each request, as the rest of the conversation: large files make it slower and use more tokens. The size of each file is limited by `attachmentMaxBytes` (see Limits in the Configuration section). `/retry` sends the files again; commands leave the attached files for the next message.
 
 ### Model and reasoning level
 
@@ -419,8 +439,9 @@ maxResultChars | 50000 | Maximum size of any tool result, in bytes
 commandTimeout | 60 | Time in seconds after which a command run by `run_command` is killed, when the agent doesn't give another timeout
 commandMaxTimeout | 600 | Maximum timeout the agent can give to `run_command`, in seconds
 contextFileMaxChars | 20000 | Maximum size of each file of `contextFiles` added to the system prompt, in bytes
+attachmentMaxBytes | 20000000 | Maximum size of each file attached to a message, in bytes. A larger file is refused
 
-When a limit is reached, the result tells the agent how to get the rest, for example by reading the next lines or by using a more specific pattern.
+When a limit on the results of tools is reached, the result tells the agent how to get the rest, for example by reading the next lines or by using a more specific pattern.
 
 ### Example
 

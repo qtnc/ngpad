@@ -247,6 +247,8 @@ if (copyButton && kind!="step") html += "<p><button>" + EscapeHtml(GetTranslatio
 return html + "</div>\n";
 }
 html += "<div class=\"" + std::string(kind=="tool"? "text tool" : "text") + "\">" + EscapeHtml(trim_copy(text)) + "</div>\n";
+wxString attachments = AgentTranscript::GetAttachmentLine(entry);
+if (!attachments.empty()) html += "<p class=\"stats\">" + EscapeHtml(U(attachments)) + "</p>\n";
 return html;
 }
 

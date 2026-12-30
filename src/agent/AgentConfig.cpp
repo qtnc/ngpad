@@ -86,6 +86,7 @@ c.limits.maxResultChars = l.value("maxResultChars", c.limits.maxResultChars);
 c.limits.commandTimeout = l.value("commandTimeout", c.limits.commandTimeout);
 c.limits.commandMaxTimeout = l.value("commandMaxTimeout", c.limits.commandMaxTimeout);
 c.limits.contextFileMaxChars = l.value("contextFileMaxChars", c.limits.contextFileMaxChars);
+c.limits.attachmentMaxBytes = l.value("attachmentMaxBytes", c.limits.attachmentMaxBytes);
 }
 return c;
 }
