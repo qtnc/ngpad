@@ -385,7 +385,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étapes 1 à 6b faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 à 7 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
@@ -426,7 +426,7 @@ Discutée le 2026-12-29, étapes 1 à 6b faites (branche `agent-window`), les é
 - Export Markdown / texte (Ctrl+Shift+S) : construit depuis le journal, et non depuis le contrôle.
 
 ### Vue web
-- `WebView2Loader.dll` est à la racine, avec les autres DLL (déplacé le 2026-12-29) : wx le charge lui-même, et `z.bat` le prend. Reste à joindre sa licence (`WXWidgets/3rdparty/WebView2/LICENSE.txt`) à l'archive.
+- `WebView2Loader.dll` est à la racine, avec les autres DLL (déplacé le 2026-12-29) : wx le charge lui-même, et `z.bat` le prend. Sa licence est dans `licenses/`, jointe à l'archive (étape 7).
 - `WebViewDialog` (`webViewBox` en Lua) utilise aussi Edge s'il est disponible, IE sinon (décidé le 2026-12-29 ; il était d'abord prévu d'y garder IE).
 - Données d'Edge : emplacement par défaut de wx, `GetUserLocalDataDir()` (`%LOCALAPPDATA%\NGPad`), sans `SetDataPath` (décidé le 2026-12-29).
 - Page chargée une seule fois par `SetPage`, puis modifiée par `RunScriptAsync` (jamais `SetPage` ensuite, qui ramène en haut). Rien n'est envoyé avant le message `ready` de la page : garder une file d'attente. Textes passés par JSON.
@@ -526,7 +526,13 @@ Chacune compile et se teste seule :
    - Dans la réponse d'OpenRouter du 2026-12-30, aucun des 103 modèles à raisonnement sans liste d'efforts n'annonce `reasoning_effort` : ils sont tous grisés. La règle sert à six autres modèles, dont `openrouter/free` et `openrouter/auto`.
    - Raisonnement : clé `reasoning` de l'entrée `answer`. Converti par md4c, comme la réponse. Tab saute le contenu d'un bloc fermé. Les anciennes conversations n'ont pas de bloc.
    - Vérifié par script sur un bureau invisible, avec un faux serveur, avec Edge et avec IE (49 vérifications chacun). Non vérifié : lecteurs d'écran, vrai serveur, clavier réel. Compilé en debug seulement.
-7. Documentation (`doc/agents.md`), traductions, `z.bat`.
+7. **Fait le 2026-12-30.** Documentation (`doc/agents.md`), traductions, `z.bat`.
+   - `doc/agents.md` : section « Conversation window » réécrite (disposition, raccourcis, lecture de la page, liste, moteur IE) ; stockage dans le projet, exclusion du dossier des conversations dans les outils, autorisations oubliées en ouvrant une autre conversation. Lien ajouté dans `readme.md`. `webViewBox` : commentaire de `Dialogs.cpp`, d'où vient `scripting-reference.md`.
+   - Traductions : toutes les clés du code existent en français ; `AgentErrorReceived`, inutilisée, retirée ; `/help` complété (F6, touches de la liste).
+   - `licenses/` : licences de WebView2Loader et de md4c, jointes à l'archive par `z.bat` (exception à `*.txt` dans `.gitignore`).
+   - `conversations/` est dans `.gitignore`.
+   - `config/find-replace-history.ini` (historique personnel) exclu de l'archive par `z.bat` ; `UniversalSpeechd.dll`, que rien ne charge, supprimée. `zip -u` n'enlève jamais une entrée : pour retirer un fichier, `zip -d` ou recréer l'archive.
+   - Archive essayée sous un autre nom, avec l'ancien `NGPad.exe` : reste à compiler en release avant de publier.
 8. Ensuite, séparément : streaming, puis images jointes (point 4) avec le bouton « Joindre ».
 
 ### Modèles et raisonnement (étape 6b)
@@ -552,9 +558,6 @@ Points tranchés le 2026-12-30 (réponses à l'étape 6b) :
 - serveur qui n'annonce rien sur le raisonnement (serveur local, OpenAI) : bouton grisé, sauf si `extraBody` contient `${effort}` **(proposé)** ;
 - modèle avec `reasoning` mais sans liste d'efforts : proposer `low`, `medium`, `high` si `supported_parameters` contient `reasoning_effort`, sinon griser **(proposé)** ;
 - `/effort default` revient aujourd'hui au niveau de la configuration, alors que « Par défaut » n'envoie rien : à harmoniser.
-
-### À décider
-- Faut-il ignorer `conversations/` dans le `.gitignore` de ce dépôt ? Il n'y est pas aujourd'hui.
 
 ## Architecture
 

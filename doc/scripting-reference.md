@@ -307,10 +307,10 @@ Display a simple dialog box with an OK button, suitable for a warning message
 * title: string: title of the dialog box
 
 ### Dialogs.webViewBox (url)
-Open a dialog box presenting a web page
+Open a dialog box presenting a web page. Microsoft Edge WebView2 is used if it is available, otherwise Internet Explorer
 
 **Parameters:**
-* url: string: URL of the web page to show. Can also be some HTML code directly.
+* url: string: URL of the web page to show. Can also be some HTML code directly, up to 2 MB with Edge.
 
 ### Constants
 Name | Type | Description

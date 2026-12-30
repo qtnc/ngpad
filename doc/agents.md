@@ -20,29 +20,77 @@ Shift+F11, or the Open an agent conversation item of the Tools menu, opens a sav
 
 ## Conversation window
 
-Type your message at the end of the conversation and press Shift+Enter to send it.
-While the agent is working, you can't send another message. The beginning and the end of the work are announced by your screen reader, even if you are in another window.
+The window contains, from top to bottom and in the order of Tab:
+
+- the list of conversations, on the left (see List of conversations below);
+- the current conversation, shown as a web page;
+- the field where you write your message;
+- the buttons Send, Stop, Model, Effort and Menu.
+
+When the window opens, the focus is in the message field. Write your message and press Ctrl+Enter, or the Send button; Enter alone inserts a new line.
+While the agent is working, you can prepare your next message, but not send it. The beginning and the end of the work are announced by your screen reader, even if you are in another window. If the request fails or is cancelled, your message comes back to the field, unless you have started to write another one.
 
 Shortcut | Action
 -----|-----
-Shift+Enter | Send the message
+Ctrl+Enter | Send the message, from the message field
 Shift+Escape | Cancel the pending request
-Ctrl+Up / Ctrl+Down | Go to the previous / next message
-Ctrl+Shift+Up / Ctrl+Shift+Down | Select up to the beginning of the previous message / the end of the current message
-Ctrl+Enter | [Quick jump](quickJump.html) using the word under the cursor, for example a file name followed by a line number such as `main.cpp:12`
+F6 / Shift+F6 | Go to the next / previous part of the window: list, conversation, message field
 Ctrl+M | Choose the model
 Ctrl+Shift+L | Clear the conversation
 Ctrl+S | Save the conversation
 Ctrl+Shift+S | Save the conversation under another name, or export it as Markdown or text
-Ctrl+O | Open a saved conversation
+Ctrl+O | Open a saved conversation from a file
+Shift+F10 or Menu key, in the conversation | Open the menu. It is the same as the one of the Menu button, with Copy and Select all in addition
 
-Escape does nothing in the conversation window, to avoid closing it by accident. Closing the window (Alt+F4, or Close the conversation in the context menu) closes the conversation; since it is saved automatically, you can open it again later. If the agent is working, you are asked to confirm first: the exchange in progress is then lost.
+These shortcuts, as well as Alt with the underlined letter of a button or a field, work wherever the focus is in the window, except Ctrl+Enter and the menu.
+
+Escape does nothing in the conversation window, to avoid closing it by accident. Closing the window (Alt+F4, or Close the conversation in the menu) closes the conversation; since it is saved automatically, you can open it again later. If the agent is working, you are asked to confirm first: the exchange in progress is then lost.
+
+### Reading the conversation
+
+Read the conversation with the usual commands of your screen reader for web pages. Each of your messages, each answer and each error begins with a level 1 heading, with its date and time: press H or 1 to go from one to the next, and Shift with the same key to go back. The headings written by the model are at lower levels. The format of the date is given by `agent_date_format` in config.ini (see below).
+
+Answers are displayed once complete. They are written by the model in Markdown, and shown with their headings, lists, tables, links and code blocks; HTML tags are shown as text. Each tool call made by the agent is shown on a single line, with its name, its parameters, and the first line of its result.
+
+- Press Enter on a link to open it in your web browser. A link which isn't a complete address, for example a file name, can't be opened: you only hear a beep.
+- The Copy this message button, at the end of each answer, copies the answer in Markdown, as written by the model. The menu can also copy the last answer or, when it is opened with a right click, the message under the mouse.
+
+When the server gives the reasoning of the model, it is shown before the answer, in a single block for all the steps of the exchange. The block is closed at first: press Enter on its title to open it. The reasoning is neither copied with the message nor exported.
+
+When the server reports it, the number of tokens used is shown after the answer: input tokens (and, if the server indicates it, how many of them were read from the prompt cache) and output tokens. When the agent has called tools, an answer requires several requests: the counts are then summed over all of them. Since the whole conversation is sent again with each request, input tokens grow with the length of the conversation. The `/tokens` command shows the totals since the beginning of the conversation, including requests of exchanges which failed, were cancelled or removed with `/undo`; `/clear` resets them.
+
+The conversation is displayed with Microsoft Edge WebView2, which is normally present on Windows 10 and 11. If it is missing, or if `WebView2Loader.dll` isn't next to the application, the engine of Internet Explorer is used instead: everything works the same way, but some screen readers may read nothing until you click in the conversation. In this case, install the WebView2 runtime from the website of Microsoft.
+
+### Model and reasoning level
+
+The Model button shows the current model and lets you choose another one, as Ctrl+M. The Effort button shows the reasoning level and lets you choose among the levels of the current model; it is disabled if the level can't be chosen with this model. If you choose a model which doesn't have the current level, the level goes back to the default.
+
+Models are sorted alphabetically. Those which can't read or write text, according to the server, aren't listed, but `/model name` accepts them.
+
+### List of conversations
+
+The list contains the saved conversations of the same agent and the same workspace as the window, found in the conversations directory (see `conversationsDir` in the Configuration section). It shows their title, or the beginning of their first message if they have no title, and the date of their last message. The most recent one comes first.
+
+Moving in the list with the arrows doesn't open anything.
+
+Key | Action
+-----|-----
+Enter or double-click | Open the conversation in this window. The current one stays in its file, and a message you have started to write stays in the message field. It isn't possible while the agent is working
+Shift+Enter or Shift+double-click | Open the conversation in a new window
+F2 | Change the title of the conversation, directly in the list. Remove the title to show the beginning of the first message again
+Delete | Move the conversation to the trash, after confirmation. If it is the one shown in the window, the window starts a new conversation
+
+A conversation already open in another window isn't opened twice: this window is shown instead. It can be renamed, but not deleted, as long as this window is open.
+
+Conversations of other agents aren't listed, since they don't have the same tools and permissions; neither are those saved elsewhere, nor those of an agent whose `name` has been changed in the configuration. Open them with Ctrl+O.
+
+### Commands typed as messages
 
 The following commands can be typed instead of a message:
 
 Command | Effect
 -----|-----
-`/clear` | Clear the conversation
+`/clear` | Start a new conversation in the same window. A title given with `/title` is kept
 `/model` | List available models
 `/model name` | Use another model
 `/refresh` | Ask the server for its list of models again, without waiting for the end of the cache (see `modelCacheHours` in the Configuration section). If it fails, the previous list is kept
@@ -51,19 +99,9 @@ Command | Effect
 `/undo` | Remove the last exchange (your message and the answer) from the conversation
 `/retry` | Remove the last exchange and send the same message again
 `/save` | Save the conversation, as Ctrl+S
-`/title text` | Change the title of the window. Without text, the default title (name of the agent and workspace) is used again. The title is saved with the conversation
+`/title text` | Change the title of the conversation, shown in the title of the window and in the list. Without text, the default title (name of the agent and workspace) is used again. The title is saved with the conversation
 `/tokens` | Show the number of tokens used since the beginning of the conversation, and the size of the context at the last request
 `/help` | Show the list of commands and shortcuts
-
-The Model button shows the current model and lets you choose another one, as Ctrl+M. The Effort button shows the reasoning level and lets you choose among the levels of the current model; it is disabled if the level can't be chosen with this model. If you choose a model which doesn't have the current level, the level goes back to the default.
-
-Models are sorted alphabetically. Those which can't read or write text, according to the server, aren't listed, but `/model name` accepts them.
-
-When the server gives the reasoning of the model, it is shown before the answer, in a single block for all the steps of the exchange. The block is closed at first: press Enter on its title to open it. The reasoning is neither copied with the message nor exported.
-
-Answers are displayed once complete, as written by the model, usually in markdown. Each tool call made by the agent is shown on a single line, with its name, its parameters, and the first line of its result.
-
-When the server reports it, the number of tokens used is shown after the answer: input tokens (and, if the server indicates it, how many of them were read from the prompt cache) and output tokens. When the agent has called tools, an answer requires several requests: the counts are then summed over all of them. Since the whole conversation is sent again with each request, input tokens grow with the length of the conversation. The `/tokens` command shows the totals since the beginning of the conversation, including requests of exchanges which failed, were cancelled or removed with `/undo`; `/clear` resets them.
 
 ## Saving conversations
 
@@ -71,14 +109,16 @@ Conversations are saved in files with the extension `.chat.json`, which can be o
 
 - Automatic save: after each exchange or command, the conversation is saved. Until you save it yourself, it is saved in the conversations directory (see `conversationsDir` in the Configuration section), in a file named after the date, the time and the workspace, for example `2026-11-21_14-32-05_wxNotepad.chat.json`. Nothing is saved before the first successful exchange.
 - Ctrl+S: the first time, asks where to save the conversation; then saves it again in the same file without asking. The automatic file is then deleted, and the automatic save continues in the file you chose.
-- Ctrl+Shift+S: asks again where to save the conversation. You can also choose Markdown or text: the content of the window is then only exported, and can't be opened again.
+- Ctrl+Shift+S: asks again where to save the conversation. You can also choose Markdown or text: the content of the conversation is then only exported, and can't be opened again.
 - `/clear` starts a new conversation, which will be saved in a new file. The previous one stays in its file.
 
-A saved conversation can be opened with Ctrl+O in a conversation window, or with Shift+F11 from the main window. It always opens with its own workspace root, whatever the active document. With Ctrl+O, it replaces the conversation of the window if it uses the same agent and the same workspace root, the current conversation staying in its file; otherwise, it opens in a new window. If the conversation is already open in a window, this window is shown instead. If the workspace root doesn't exist anymore, or the agent isn't in the configuration anymore, you are asked to choose another one.
+A saved conversation can be opened from the list of conversations, with Ctrl+O in a conversation window, or with Shift+F11 from the main window. It always opens with its own workspace root, whatever the active document. With Ctrl+O, as with Enter in the list, it replaces the conversation of the window if it uses the same agent and the same workspace root, the current conversation staying in its file; otherwise, it opens in a new window. If the conversation is already open in a window, this window is shown instead. If the workspace root doesn't exist anymore, or the agent isn't in the configuration anymore, you are asked to choose another one.
 
-The window is restored as it was: messages, answers, tool calls, errors, outputs of commands, title, model, reasoning level and the totals of `/tokens`. `/undo` and `/retry` work as before. However, permissions given with Allow for this session aren't restored, nor the global variables defined by `run_lua`.
+When the file is inside the workspace, the location of the root is also saved relatively to the file: if you move or copy the whole project, its conversations open in the new directory. Consequently, don't move a conversation file alone to another directory of the project.
 
-The file contains, in JSON, the messages exactly as they are sent to the server (key `messages`, with the tool calls and their results; the answers of the model are kept with all the fields returned by the server, such as its reasoning, and sent back as they are in the next requests), the system prompt (key `systemPrompt`: computed at the first message, see System prompt and context files below, and reused as is when the conversation is opened again), and what is displayed in the window (key `transcript`). Be careful: it therefore contains everything the agent has read, including the content of files.
+The conversation is restored as it was: messages, answers, tool calls, errors, outputs of commands, title, model, reasoning level and the totals of `/tokens`. `/undo` and `/retry` work as before. However, permissions given with Allow for this session aren't restored, nor the global variables defined by `run_lua`.
+
+The file contains, in JSON, the messages exactly as they are sent to the server (key `messages`, with the tool calls and their results; the answers of the model are kept with all the fields returned by the server, such as its reasoning, and sent back as they are in the next requests), the system prompt (key `systemPrompt`: computed at the first message, see System prompt and context files below, and reused as is when the conversation is opened again), and what is displayed in the window (key `transcript`). Be careful: it therefore contains everything the agent has read, including the content of files and the output of commands, as well as the system prompt with its variables such as `${env:NAME}` and `${file:path}` already replaced. Think about it before sharing a conversation, or before committing it if `conversationsDir` is inside your project: NGPad never adds anything to git nor to `.gitignore`.
 While the agent is working, only the completed exchanges are saved.
 
 ## Tools
@@ -115,7 +155,8 @@ Outside of the workspace:
 - `get_editor_context` never tells anything about documents outside of the workspace.
 
 When `readablePaths` or `writablePaths` are given, the agent is told it can use them.
-Directories ignored by `list_files` and `search_files` are given by `agent_ignored_dirs` in config.ini (see below). Binary files are ignored by `search_files` and can't be read by `read_file`.
+Directories ignored by `list_files`, `search_files` and `replace_in_files` are given by `agent_ignored_dirs` in config.ini (see below). Binary files are ignored by `search_files` and can't be read by `read_file`.
+The conversations directory of the agent is also excluded from `list_files`, `search_files` and `replace_in_files`, so that the agent doesn't find its own conversations. If this directory is the workspace root itself or contains it, only the `.chat.json` files are excluded.
 
 ### Open files
 
@@ -148,7 +189,7 @@ By default, each modification made by `edit_file`, `write_file`, `replace_in_fil
 For `replace_in_files`, a single confirmation shows the list of modified files with the number of replacements in each of them, and a few examples. For `run_command` and `run_lua`, the command or the code is shown in a text field, which has the focus so that you can read it before answering.
 
 - Allow: the modification is made, and the agent continues.
-- Allow for this session: the same, and the agent won't ask again until its window is closed (clearing the conversation doesn't change it). Each conversation window has its own permissions. What is allowed depends on the confirmation:
+- Allow for this session: the same, and the agent won't ask again until its window is closed or another conversation is opened in it (clearing the conversation doesn't change it). Each conversation window has its own permissions. What is allowed depends on the confirmation:
   - for a modification in the workspace, every use of the same tool, for example all modifications made by `edit_file`;
   - for a command, all commands starting with the text given in the field below the command, by default the program and its subcommand, for example `git diff`. You can modify it before answering, with the same rules as `allowedCommands` (see the Configuration section): for example, a command containing `&` or `>` still always asks;
   - for a file outside of the workspace, the file or directory given in the field, by default the directory which contains the file. You can modify it before answering, with the same rules as `readablePaths` and `writablePaths`. When the agent wanted to read, reading is allowed; when it wanted to modify, reading and modifying are allowed.
@@ -264,7 +305,7 @@ Variable | Replaced by
 
 Key | Value type | Default value | Description
 -----|-----|-----|-----
-name | string | | Name of the agent, shown in the window title and when choosing an agent
+name | string | | Name of the agent, shown in the window title and when choosing an agent. Conversations are attached to it: if you change it, the previous ones are no longer in the list of conversations
 url | string | | Base URL of the API, for example `http://localhost:1234/v1/`. Requests are sent to `chat/completions` and `models` relatively to this URL
 api | string | openai-chat | Format of the API. Only `openai-chat` is currently supported
 model | string | | Model to use at the start of the conversation. It can be changed later with Ctrl+M or `/model`
@@ -284,7 +325,7 @@ limits | object | | Limits on the size of tool results (see below)
 extraBody | object | | Additional parameters added as is to the body of each request, for parameters specific to a server or a model. `${effort}` is replaced by the current reasoning level (see below)
 modelCacheHours | number | 24 | How long the list of models given by the server is kept, in hours. `0` means that the server is asked each time. The list is shared by the agents which have the same `url`, and saved in the file `agent-models.json` of the local user directory, without the headers
 effort | string | | Reasoning level at the start of the conversation: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. It is ignored if the model doesn't have this level. It can be changed later with the Effort button or `/effort`
-conversationsDir | string | | Directory where conversations are saved automatically, also proposed when saving or opening a conversation. By default, the `conversations` directory next to the `config` directory containing `agents.json`: in the user configuration directory, or in the directory of the application. A relative path is relative to the workspace root: `.` is the workspace root itself, `.agents` its subdirectory `.agents`. Missing directories are created
+conversationsDir | string | | Directory where conversations are saved automatically, also proposed when saving or opening a conversation. By default, the `conversations` directory next to the `config` directory containing `agents.json`: in the user configuration directory, or in the directory of the application. A relative path is relative to the workspace root: `.` is the workspace root itself, `.agents` its subdirectory `.agents`. Missing directories are created. It can be given in `defaults` for all agents; an agent goes back to the default directory with an empty string
 
 ### System prompt and context files
 
@@ -398,6 +439,6 @@ When a limit is reached, the result tells the agent how to get the rest, for exa
 
 Key | Value type | Default value | Description
 -----|-----|-----|-----
-agent_ignored_dirs | string | .git, .svn, .hg, node_modules, obj, objd, \_\_pycache\_\_ | Comma-separated list of directory names ignored by `list_files` and `search_files`
-agent_date_format | string | %x %H:%M | Format of the date and time shown in the title of each message, for example `%d.%m.%Y %H:%M`; empty to show none. See the documentation of `strftime` for the possible codes
+agent_ignored_dirs | string | .git, .svn, .hg, node_modules, obj, objd, \_\_pycache\_\_ | Comma-separated list of directory names ignored by `list_files`, `search_files` and `replace_in_files`
+agent_date_format | string | %x %H:%M | Format of the date and time shown in the title of each message, for example `%d.%m.%Y %H:%M`; empty to show none, except in the list of conversations, which then uses the default format. See the documentation of `strftime` for the possible codes
 workspace_file_list_exclude_exts | string | | Files with these extensions are ignored by `search_files`, unless they are open or explicitly designated

@@ -254,8 +254,8 @@ lua_pushfield(L, "messageBox", SYNC(&messageBox), {"message", "title", "style"})
 lua_pushfield(L, "messageBoxEx", SYNC(&messageBoxEx), {"message", "title", "buttons", "defaultButton", "cancelButton"});
 
 
-//F Open a dialog box presenting a web page
-//P url: string: nil: URL of the web page to show. Can also be some HTML code directly.
+//F Open a dialog box presenting a web page. Microsoft Edge WebView2 is used if it is available, otherwise Internet Explorer
+//P url: string: nil: URL of the web page to show. Can also be some HTML code directly, up to 2 MB with Edge.
 lua_pushfield(L, "webViewBox", SYNC(&dlgWebView), {"url"});
 
 //F Open the default browser of the system and navigate to the given URL

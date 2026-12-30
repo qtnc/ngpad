@@ -5,6 +5,7 @@ temp*
 tmp*
 *.log
 *.txt
+!licenses/*.txt
 *.exe
 *.dll
 *.a
@@ -13,4 +14,5 @@ tmp*
 *.zip
 config/find-replace-history.ini
 config/agents.json
+conversations/
 doc/*.html

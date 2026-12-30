@@ -15,6 +15,7 @@ Main distinctive features of NGPad includes :
 * Use the powerful jump to feature and extended navigation shortcuts to quickly move between and within files in your development projects
 * Configure navigation and behavior of the editor based on file type, greatly enhancing the [editorconfig](https://editorconfig.org/) concept
 * Customize the editor and add new features on your own with the integrated lua scripting
+* Ask AI agents to read and modify the files of your project, with any provider compatible with the OpenAI chat completions API
 
 # Download (for users)
 You can download the latest version from this link, version 2023.7.8:
@@ -28,6 +29,7 @@ You can find documentation in the doc directory. Currently these documents are a
 - [Editor shortcuts](doc/editorShortcuts.md)
 - [Quick jump feature](doc/quickJump.md)
 - [Lua scripting reference](doc/scripting-reference.md)
+- [AI agents](doc/agents.md)
 
 Other external useful documentations:
 
