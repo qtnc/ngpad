@@ -2,6 +2,7 @@
 #define _____AGENT_SESSION_HPP
 #include "AgentConfig.hpp"
 #include "AgentTools.hpp"
+#include "AgentModels.hpp"
 #include <wx/webrequest.h>
 #include<functional>
 #include<memory>
@@ -23,19 +24,20 @@ static TokenUsage FromJson (const nlohmann::json& j);
 class AgentSession {
 public:
 typedef std::function<void(bool success, const wxString& text)> ResponseCallback;
-typedef std::function<void(bool success, const std::vector<std::string>& models, const wxString& error)> ModelListCallback;
+// list is null in case of error
+typedef AgentModels::Callback ModelListCallback;
 typedef std::function<void(const std::string& name, const nlohmann::json& args, const ToolResult& result)> ToolCallCallback;
 
 private:
-typedef std::function<void(const std::string& body, const std::string& error)> RawCallback;
-
 AgentConfig config;
 wxString root;
 std::string model, effort;
 nlohmann::json messages;
 wxWebRequest request;
-bool busy = false; // An HTTP request is pending
+bool busy = false; // A chat request is pending
 bool toolsRunning = false; // Tool calls are being executed in their thread
+ModelListCallback listing; // The user is waiting for the list of models
+int listingId = 0;
 std::shared_ptr<bool> alive;
 std::shared_ptr<std::atomic<bool>> cancelled; // Cancellation of the current exchange, shared with the tool thread
 std::shared_ptr<LuaEnvironment> luaEnv;
@@ -46,13 +48,12 @@ ToolContext::ConfirmCallback confirmCallback;
 size_t exchangeStart = 0;
 int toolIterations = 0;
 TokenUsage usage, totalUsage;
+std::string reasoning; // Of all the steps of the last exchange
 std::string systemPrompt; // Computed once for a conversation, at the first request, and saved with it
 bool systemPromptFrozen = false;
 
 std::string BuildSystemPrompt (bool hasTools);
 nlohmann::json BuildRequestBody ();
-bool StartRequest (const std::string& path, const std::string& body, const RawCallback& callback);
-void OnRequestDone (const wxWebRequestEvent& e, const RawCallback& callback);
 bool SendChatRequest ();
 void OnChatResponse (const std::string& body, std::string error);
 void HandleToolCalls (nlohmann::json message);
@@ -67,10 +68,17 @@ const AgentConfig& GetConfig () const { return config; }
 const wxString& GetRoot () const { return root; }
 const std::string& GetModel () const { return model; }
 void SetModel (const std::string& m) { model = m; }
+// Reasoning level chosen by the user or the configuration, empty for the default of the server
 const std::string& GetEffort () const { return effort; }
+// The one which is really sent: empty if the current model doesn't have the chosen level
+std::string GetActiveEffort () const;
+// Levels which can be chosen with the current model, empty if none or if the capabilities of the model aren't known
+std::vector<std::string> GetEffortLevels () const;
 void SetEffort (const std::string& e) { effort = e; }
-bool IsBusy () const { return busy || toolsRunning; }
+bool IsBusy () const { return busy || toolsRunning || listing; }
 const TokenUsage& GetLastUsage () const { return usage; }
+// Text of the reasoning of the last exchange, empty if there is none
+const std::string& GetLastReasoning () const { return reasoning; }
 const TokenUsage& GetTotalUsage () const { return totalUsage; }
 void SetConfirmCallback (const ToolContext::ConfirmCallback& callback) { confirmCallback = callback; }
 
@@ -84,7 +92,10 @@ const std::string& GetSystemPrompt ();
 bool Restore (const nlohmann::json& messages, const TokenUsage& total, const nlohmann::json& systemPrompt = nullptr);
 bool UndoLastExchange (wxString* prompt = nullptr);
 bool Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback = nullptr);
-bool ListModels (const ModelListCallback& callback, bool forceRefresh = false);
+// The callback is called at once if the list is in the cache. Otherwise the session is busy until the answer of the server.
+void ListModels (const ModelListCallback& callback, bool forceRefresh = false);
+// Get the list in background if it isn't in the cache, to know what the models can do. The session isn't busy meanwhile.
+void UpdateModels ();
 bool Cancel ();
 };
 

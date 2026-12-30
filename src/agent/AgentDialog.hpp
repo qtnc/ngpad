@@ -13,7 +13,7 @@ private:
 AgentConversationList* list = nullptr;
 std::unique_ptr<AgentWebView> view;
 wxTextCtrl* prompt = nullptr;
-wxButton *sendButton = nullptr, *stopButton = nullptr, *menuButton = nullptr;
+wxButton *sendButton = nullptr, *stopButton = nullptr, *modelButton = nullptr, *effortButton = nullptr, *menuButton = nullptr;
 wxWindow* lastFocus = nullptr; // Control which has the focus, or will have it again when the window becomes active
 std::unique_ptr<struct AgentSession> session;
 AgentTranscript transcript;
@@ -24,7 +24,7 @@ bool autoSaveErrorShown = false;
 wxDateTime openedDate; // Date of the conversation when it was opened, for old files whose messages have no date
 
 // Add an entry to the journal and show it
-void AddEntry (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString);
+void AddEntry (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString, const std::string& reasoning = "");
 // path: file where the conversation will be written
 nlohmann::ordered_json BuildConversationData (const wxString& path);
 bool WriteConversation (const wxString& path, bool automatic, wxString& error);
@@ -37,6 +37,8 @@ void DoAction (int id, bool fromPage = false);
 void SendInput ();
 // After a failure, the prompt can be corrected or sent again
 void RestorePrompt (const wxString& text);
+// Return a message if the reasoning level went back to the default, because the new model doesn't have it; empty otherwise
+wxString SetModel (const std::string& model);
 void SwitchPane (bool forward);
 // entry: message concerned by the menu of the page, or NONE; page: also show the items about the page itself
 void ShowMenu (wxWindow* win, const wxPoint& pos, bool page, size_t entry = AgentTranscript::NONE, const wxString& selection = wxEmptyString);
@@ -71,6 +73,9 @@ void ChangeModel (const wxString& name);
 void ChangeEffort (const wxString& arg);
 void ShowModelList ();
 void ShowModelDialog ();
+void ShowEffortDialog ();
+// Ask the list of models again, even if it is in the cache
+void RefreshModels ();
 void CancelRequest ();
 void UndoLastExchange (bool retry);
 void SetCustomTitle (const wxString& title);

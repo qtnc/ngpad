@@ -48,6 +48,13 @@ function entryOf (node) {
 while (node && node.parentNode!=messages) node = node.parentNode;
 return node;
 }
+// In a closed reasoning block, except its title
+function isHidden (node) {
+for (var parent = node.parentNode; parent && parent!=messages; node = parent, parent = node.parentNode) {
+if (parent.hidden || (parent.tagName=='DETAILS' && !parent.open && node.tagName!='SUMMARY')) return true;
+}
+return false;
+}
 function indexOf (entry) { return Array.prototype.indexOf.call(messages.children, entry); }
 function linkOf (node) {
 while (node && !(node.tagName=='A' && node.hasAttribute('href'))) node = node.parentNode;
@@ -68,7 +75,9 @@ for (i=0; i<list.length; i++) if (!ref || ref.compareDocumentPosition(list[i]) &
 else for (i=list.length -1; i>=0; i--) if (ref && ref.compareDocumentPosition(list[i]) & Node.DOCUMENT_POSITION_PRECEDING) return list[i];
 return null;
 }
-function closestLink (forward) { return closest(messages.querySelectorAll('a[href], button'), forward); }
+function closestLink (forward) {
+return closest(Array.prototype.filter.call(messages.querySelectorAll('a[href], button, summary'), function (node) { return !isHidden(node); }), forward);
+}
 function scrollToEnd () { window.scrollTo(0, document.documentElement.scrollHeight); }
 
 window.ngpad = {
@@ -130,6 +139,12 @@ post(message);
 // The page itself never navigates
 function onClick (e) {
 var link = linkOf(e.target);
+if (e.target.className=='toggle' && !e.button) {
+var open = e.target.getAttribute('aria-expanded')!='true';
+e.target.setAttribute('aria-expanded', open? 'true' : 'false');
+e.target.parentNode.nextElementSibling.hidden = !open;
+return;
+}
 if (e.target.tagName=='BUTTON' && !e.button) post({ command: 'copy', entry: indexOf(entryOf(e.target)) });
 if (!link || e.button>1) return;
 e.preventDefault();
@@ -166,12 +181,23 @@ static int ToPageKey (int key) {
 return key>=WXK_F1 && key<=WXK_F24? key - WXK_F1 + 0x70 : key; // Letters, digits and Escape are the same
 }
 
-static std::string ToHtml (const json& entry) {
+// Closed at first. IE doesn't know details.
+static std::string ReasoningToHtml (const std::string& reasoning, bool edge) {
+std::string title = EscapeHtml(GetTranslation("AgentReasoning")), html = MarkdownToHtml(reasoning);
+if (edge) return "<details><summary>" + title + "</summary>\n" + html + "</details>\n";
+return "<p><button class=\"toggle\" aria-expanded=\"false\">" + title + "</button></p>\n<div hidden>" + html + "</div>\n";
+}
+
+static std::string ToHtml (const json& entry, bool edge) {
 std::string kind = entry.value("kind", ""), text = entry.value("text", ""), stats = entry.value("stats", "");
 std::string html;
 wxString title = AgentTranscript::GetTitle(entry);
 if (!title.empty()) html += "<h1>" + EscapeHtml(U(title)) + "</h1>\n";
-if (kind=="answer") html += MarkdownToHtml(text);
+if (kind=="answer") {
+std::string reasoning = entry.value("reasoning", "");
+if (!reasoning.empty()) html += ReasoningToHtml(reasoning, edge);
+html += MarkdownToHtml(text);
+}
 else html += "<div class=\"" + std::string(kind=="tool"? "text tool" : "text") + "\">" + EscapeHtml(trim_copy(text)) + "</div>\n";
 if (!stats.empty()) html += "<p class=\"stats\">" + EscapeHtml(stats) + "</p>\n";
 if (kind=="answer") html += "<p><button>" + EscapeHtml(GetTranslation("AgentCopyButton")) + "</button></p>\n";
@@ -353,12 +379,12 @@ Run("ngpad.setShortcuts(" + ToScript(list) + ");");
 }
 
 void AgentWebView::ShowEntry (const json& entry) {
-Run("ngpad.add(" + ToScript(entry.value("kind", "")) + ", " + ToScript(ToHtml(entry)) + ");");
+Run("ngpad.add(" + ToScript(entry.value("kind", "")) + ", " + ToScript(ToHtml(entry, edge)) + ");");
 }
 
 void AgentWebView::ShowTranscript (const json& entries) {
 json list = json::array();
-for (auto& entry: entries) list.push_back(ToHtml(entry));
+for (auto& entry: entries) list.push_back(ToHtml(entry, edge));
 Run("ngpad.replaceAll(" + ToScript(list) + ");");
 }
 

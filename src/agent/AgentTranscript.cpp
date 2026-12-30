@@ -74,9 +74,10 @@ if (pendingStart>=entries.size()) return entries;
 return json(entries.begin(), entries.begin() +pendingStart);
 }
 
-const json& AgentTranscript::Add (const std::string& kind, const wxString& text, const wxString& stats) {
+const json& AgentTranscript::Add (const std::string& kind, const wxString& text, const wxString& stats, const std::string& reasoning) {
 json entry = { {"kind", kind}, {"text", U(text)}, {"time", TimeToString(wxDateTime::Now())} };
 if (!stats.empty()) entry["stats"] = U(stats);
+if (!reasoning.empty()) entry["reasoning"] = reasoning;
 entries.push_back(entry);
 return entries.back();
 }
@@ -96,7 +97,7 @@ std::string kind = entry.value("kind", "");
 if (!IsKnownKind(kind)) continue;
 // Only successful exchanges have an answer
 if (kind=="answer") exchangeStarts.push_back(FindLastPrompt());
-Add(kind, U(entry.value("text", "")), kind=="answer"? wxString(U(entry.value("stats", ""))) : wxString());
+Add(kind, U(entry.value("text", "")), kind=="answer"? wxString(U(entry.value("stats", ""))) : wxString(), kind=="answer"? entry.value("reasoning", "") : "");
 if (entry.contains("time")) entries.back()["time"] = entry["time"];
 else entries.back().erase("time");
 }}

@@ -1,42 +1,15 @@
 #include "AgentSession.hpp"
 #include "AgentConversation.hpp"
+#include "AgentRequest.hpp"
 #include "../app/App.hpp"
 #include "../app/WebRequester.hpp"
 #include "../common/println.hpp"
-#include<unordered_map>
+#include "../common/stringUtils.hpp"
 #include<thread>
 #include<algorithm>
 #include <wx/filename.h>
 
 using json = nlohmann::json;
-
-// Model lists by base URL, shared by all sessions to avoid useless requests
-static std::unordered_map<std::string, std::vector<std::string>> modelListCache;
-
-static std::string ReadAll (wxInputStream* in) {
-std::string data;
-if (!in) return data;
-char buf[4096];
-while (in->CanRead()) {
-in->Read(buf, sizeof(buf));
-size_t n = in->LastRead();
-if (n<=0) break;
-data.append(buf, n);
-}
-return data;
-}
-
-static std::string ExtractErrorMessage (const std::string& body) {
-try {
-json j = json::parse(body);
-if (j.contains("error")) {
-auto& err = j["error"];
-if (err.is_string()) return err.get<std::string>();
-if (err.is_object() && err.contains("message") && err["message"].is_string()) return err["message"].get<std::string>();
-}
-} catch (...) {}
-return body.substr(0, 500);
-}
 
 wxString GetWorkspaceName (const wxString& root) {
 auto dirs = wxFileName::DirName(root).GetDirs();
@@ -94,6 +67,7 @@ AgentConfig::ExpandConversationVariables(config.extraBody, root);
 
 AgentSession::~AgentSession () {
 *alive = false;
+listing = nullptr;
 *cancelled = true;
 Cancel();
 }
@@ -107,6 +81,7 @@ alive = std::make_shared<bool>(true);
 if (busy && request.IsOk()) request.Cancel();
 busy = false;
 toolsRunning = false;
+listing = nullptr;
 request = wxWebRequest();
 }
 messages = json::array();
@@ -119,7 +94,8 @@ totalUsage = TokenUsage();
 }
 
 json AgentSession::GetMessages (bool completedOnly) const {
-if (!completedOnly || !IsBusy() || exchangeStart>=messages.size()) return messages;
+// Asking for the list of models isn't an exchange
+if (!completedOnly || !(busy || toolsRunning) || exchangeStart>=messages.size()) return messages;
 return json(messages.begin(), messages.begin() +exchangeStart);
 }
 
@@ -153,6 +129,13 @@ if (toolsRunning) {
 *cancelled = true;
 return true;
 }
+if (listing) {
+// The request itself goes on: its result will be useful later, or to another window
+auto callback = std::move(listing);
+listing = nullptr;
+callback(nullptr, MSG("AgentRequestCancelled"));
+return true;
+}
 if (!busy || !request.IsOk()) return false;
 request.Cancel();
 return true;
@@ -172,6 +155,47 @@ auto& s = j.get_ref<std::string&>();
 for (size_t pos = s.find(var); pos!=std::string::npos; pos = s.find(var, pos + effort.size())) s.replace(pos, var.size(), effort);
 }}
 
+static bool HasEffortVariable (const json& j) {
+if (j.is_string()) return j.get_ref<const std::string&>().find("${effort}")!=std::string::npos;
+if (j.is_object() || j.is_array()) for (auto& item: j) if (HasEffortVariable(item)) return true;
+return false;
+}
+
+std::vector<std::string> AgentSession::GetEffortLevels () const {
+auto list = AgentModels::GetKnown(config.url);
+const AgentModel* m = list? list->Find(model) : nullptr;
+if (m && m->announced) return m->efforts;
+// The server tells nothing: the configuration has to tell how to send the level
+if (HasEffortVariable(config.extraBody)) return AGENT_EFFORT_LEVELS;
+return {};
+}
+
+std::string AgentSession::GetActiveEffort () const {
+if (effort.empty()) return effort;
+auto levels = GetEffortLevels();
+return std::find(levels.begin(), levels.end(), effort)!=levels.end()? effort : std::string();
+}
+
+// Text of the reasoning of a message, empty if there is none or if it is encrypted
+static std::string ExtractReasoning (const json& message) {
+for (auto key: { "reasoning", "reasoning_content" }) {
+auto it = message.find(key);
+if (it!=message.end() && it->is_string() && !trim_copy(it->get<std::string>()).empty()) return trim_copy(it->get<std::string>());
+}
+std::string text;
+auto details = message.find("reasoning_details");
+if (details!=message.end() && details->is_array()) for (auto& item: *details) {
+if (!item.is_object()) continue;
+for (auto key: { "text", "summary" }) {
+auto it = item.find(key);
+if (it==item.end() || !it->is_string()) continue;
+std::string part = trim_copy(it->get<std::string>());
+if (!part.empty()) text += (text.empty()? "" : "\n\n") + part;
+break;
+}}
+return text;
+}
+
 // The assistant message as returned by the model, so that its additional fields (reasoning, reasoning_details, signatures...)
 // are sent back unchanged in the next requests. Null fields are removed, and content is always a string.
 static json MakeAssistantMessage (json message) {
@@ -187,7 +211,13 @@ return message;
 json AgentSession::BuildRequestBody () {
 json body = json::object();
 json extra = config.extraBody;
-SubstituteEffort(extra, effort);
+std::string level = GetActiveEffort();
+if (HasEffortVariable(extra)) SubstituteEffort(extra, level);
+else if (!level.empty()) {
+// Format of OpenRouter, added to the other settings of extraBody if any
+if (!extra.contains("reasoning") || !extra["reasoning"].is_object()) extra["reasoning"] = json::object();
+extra["reasoning"]["effort"] = level;
+}
 for (auto& [key, value]: extra.items()) body[key] = value;
 if (!model.empty()) body["model"] = model;
 json tools = AgentTools::GetDefinitions(config);
@@ -253,49 +283,22 @@ systemPrompt += format("Contents of {}:\n\n{}", name, content);
 return systemPrompt;
 }
 
-bool AgentSession::StartRequest (const std::string& path, const std::string& body, const RawCallback& callback) {
+bool AgentSession::SendChatRequest () {
 if (busy) return false;
-auto& requester = WebRequester::Get();
-request = requester.Create(U(config.url + path), body.empty()? "GET" : "POST");
+request = CreateAgentRequest(config, "chat/completions", BuildRequestBody().dump());
 if (!request.IsOk()) return false;
-for (auto& [key, value]: config.headers.items()) {
-if (value.is_string()) request.SetHeader(U(key), U(value.get<std::string>()));
-}
-request.SetTimeouts(30000, config.timeout * 1000L);
-if (!body.empty()) requester.SetBody(request, "application/json", body);
 busy = true;
 std::weak_ptr<bool> weakAlive = alive;
-requester.Send(request, [this, weakAlive, callback](const wxWebRequestEvent& e){
+WebRequester::Get().Send(request, [this, weakAlive](const wxWebRequestEvent& e){
 auto lock = weakAlive.lock();
 if (!lock || !*lock) return;
-OnRequestDone(e, callback);
-});
-return true;
-}
-
-void AgentSession::OnRequestDone (const wxWebRequestEvent& e, const RawCallback& callback) {
 busy = false;
 request = wxWebRequest();
 std::string body, error;
-switch(e.GetState()) {
-case wxWebRequest::State_Cancelled:
-error = GetTranslation("AgentRequestCancelled");
-break;
-case wxWebRequest::State_Failed:
-error = U(e.GetErrorDescription());
-if (e.GetResponse().IsOk() && e.GetResponse().GetStatus()>0) {
-error = format("HTTP {} {}: {}", e.GetResponse().GetStatus(), U(e.GetResponse().GetStatusText()), ExtractErrorMessage(ReadAll(e.GetResponse().GetStream())));
-}
-break;
-case wxWebRequest::State_Completed: {
-auto response = e.GetResponse();
-body = ReadAll(response.GetStream());
-int status = response.GetStatus();
-if (status<200 || status>=300) error = format("HTTP {} {}: {}", status, U(response.GetStatusText()), ExtractErrorMessage(body));
-}break;
-default: return;
-}
-callback(body, error);
+ReadAgentResponse(e, body, error);
+OnChatResponse(body, error);
+});
+return true;
 }
 
 bool AgentSession::Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback) {
@@ -304,18 +307,13 @@ cancelled = std::make_shared<std::atomic<bool>>(false);
 exchangeStart = messages.size();
 toolIterations = 0;
 usage = TokenUsage();
+reasoning.clear();
 pendingCallback = callback;
 pendingToolCallback = toolCallback;
 messages.push_back({ {"role", "user"}, {"content", U(prompt)} });
 bool started = SendChatRequest();
 if (!started) messages.erase(messages.begin() +exchangeStart, messages.end());
 return started;
-}
-
-bool AgentSession::SendChatRequest () {
-return StartRequest("chat/completions", BuildRequestBody().dump(), [this](const std::string& body, const std::string& error){
-OnChatResponse(body, error);
-});
 }
 
 void AgentSession::FailExchange (const std::string& error) {
@@ -332,6 +330,8 @@ json u = j.contains("usage")? j["usage"] : json();
 usage.Add(u);
 totalUsage.Add(u);
 auto& message = j.at("choices").at(0).at("message");
+std::string step = ExtractReasoning(message);
+if (!step.empty()) reasoning += (reasoning.empty()? "" : "\n\n") + step;
 auto toolCalls = message.find("tool_calls");
 if (toolCalls!=message.end() && toolCalls->is_array() && !toolCalls->empty()) {
 HandleToolCalls(message);
@@ -487,26 +487,32 @@ messages.push_back({ {"role", "tool"}, {"tool_call_id", calls[i]["id"]}, {"name"
 if (!SendChatRequest()) FailExchange(GetTranslation("AgentSendFailed"));
 }
 
-bool AgentSession::ListModels (const ModelListCallback& callback, bool forceRefresh) {
-auto it = modelListCache.find(config.url);
-if (!forceRefresh && it!=modelListCache.end()) {
-callback(true, it->second, wxEmptyString);
-return true;
-}
-std::string url = config.url;
-return StartRequest("models", "", [url, callback](const std::string& body, std::string error){
-std::vector<std::string> models;
-if (error.empty()) try {
-json j = json::parse(body);
-for (auto& m: j.at("data")) {
-if (m.contains("id") && m["id"].is_string()) models.push_back(m["id"].get<std::string>());
-}
-modelListCache[url] = models;
-callback(true, models, wxEmptyString);
+void AgentSession::ListModels (const ModelListCallback& callback, bool forceRefresh) {
+auto list = AgentModels::GetKnown(config.url);
+if (!forceRefresh && list && list->IsFresh(config.modelCacheHours)) {
+callback(list, wxEmptyString);
 return;
-} catch (std::exception& ex) {
-error = format("{}: {}", GetTranslation("AgentInvalidResponse"), ex.what());
 }
-callback(false, models, U(error));
+listing = callback;
+int id = ++listingId;
+std::weak_ptr<bool> weakAlive = alive;
+AgentModels::Fetch(config, [this, weakAlive, id, forceRefresh](const AgentModelListPtr& list, const wxString& error){
+auto lock = weakAlive.lock();
+// Cancelled in the meantime
+if (!lock || !*lock || !listing || id!=listingId) return;
+auto callback = std::move(listing);
+listing = nullptr;
+// An old list is better than nothing, unless a new one was explicitly asked
+auto old = list || forceRefresh? nullptr : AgentModels::GetKnown(config.url);
+if (old) println("Unable to refresh the list of models: {}", U(error));
+callback(list? list : old, error);
+});
+}
+
+void AgentSession::UpdateModels () {
+auto list = AgentModels::GetKnown(config.url);
+if (list && list->IsFresh(config.modelCacheHours)) return;
+AgentModels::Fetch(config, [](const AgentModelListPtr& list, const wxString& error){
+if (!list) println("Unable to get the list of models: {}", U(error));
 });
 }

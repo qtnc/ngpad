@@ -100,8 +100,11 @@ sizer->Add(prompt, 0, wxALL | wxEXPAND, 5);
 auto row = new wxBoxSizer(wxHORIZONTAL);
 sendButton = new wxButton(this, IDM_AGENT_SEND, MSG("AgentSend"));
 stopButton = new wxButton(this, IDM_AGENT_CANCEL, MSG("AgentStopButton"));
+// Their labels are completed by UpdateButtons
+modelButton = new wxButton(this, IDM_AGENT_MODEL, MSG("AgentModelButton"));
+effortButton = new wxButton(this, IDM_AGENT_EFFORT, MSG("AgentEffortButton"));
 menuButton = new wxButton(this, IDM_AGENT_MENU, MSG("AgentMenu"));
-for (auto btn: { sendButton, stopButton, menuButton }) row->Add(btn, 0, wxALL, 5);
+for (auto btn: { sendButton, stopButton, modelButton, effortButton, menuButton }) row->Add(btn, 0, wxALL, 5);
 sizer->Add(row);
 SetSizer(sizer);
 SetSize(FromDIP(wxSize(1080, 600)));
@@ -130,6 +133,7 @@ e.Skip();
 });
 ClearAgent();
 UpdateButtons();
+session->UpdateModels();
 }
 
 AgentDialog::~AgentDialog () {}
@@ -158,7 +162,7 @@ if (label.StartsWith("&", &rest) || !(rest = label.AfterFirst('&')).empty()) sho
 };
 addMnemonic(MSG("AgentListLabel"), IDM_AGENT_FOCUS_LIST);
 addMnemonic(MSG("AgentPromptLabel"), IDM_AGENT_FOCUS_PROMPT);
-for (auto btn: { sendButton, stopButton, menuButton }) addMnemonic(btn->GetLabel(), btn->GetId());
+for (auto btn: { sendButton, stopButton, modelButton, effortButton, menuButton }) addMnemonic(btn->GetLabel(), btn->GetId());
 view->SetShortcuts(shortcuts);
 }
 
@@ -167,6 +171,11 @@ if (IsIconized()) Iconize(false);
 Show();
 Raise();
 if (focusPrompt) prompt->SetFocus();
+}
+
+// Name of a level to show to the user
+static std::string GetEffortName (const std::string& effort) {
+return effort.empty()? GetTranslation("AgentEffortDefault") : effort;
 }
 
 void AgentDialog::UpdateButtons () {
@@ -182,6 +191,20 @@ btn->Enable(enable);
 };
 update(sendButton, !busy);
 update(stopButton, busy);
+// The list of models can arrive at any time, even asked by another window
+auto levels = session->GetEffortLevels();
+update(effortButton, !levels.empty());
+auto setLabel = [this](wxButton* btn, const char* key, const std::string& value){
+wxString text = U(value);
+text.Replace("&", "&&");
+wxString label = U(format(GetTranslation(key), U(text)));
+if (btn->GetLabel()==label) return;
+btn->SetLabel(label);
+btn->InvalidateBestSize();
+Layout();
+};
+setLabel(modelButton, "AgentModelButton", session->GetModel().empty()? GetTranslation("AgentEffortDefault") : session->GetModel());
+setLabel(effortButton, "AgentEffortButton", GetEffortName(session->GetActiveEffort()));
 }
 
 void AgentDialog::SendInput () {
@@ -267,8 +290,8 @@ if (m==current) text << " " << MSG("AgentCurrentModel");
 return text;
 }
 
-void AgentDialog::AddEntry (const std::string& kind, const wxString& text, const wxString& stats) {
-view->ShowEntry(transcript.Add(kind, text, stats));
+void AgentDialog::AddEntry (const std::string& kind, const wxString& text, const wxString& stats, const std::string& reasoning) {
+view->ShowEntry(transcript.Add(kind, text, stats, reasoning));
 }
 
 void AgentDialog::Send (const wxString& prompt) {
@@ -297,7 +320,7 @@ bool sent = session->Send(prompt, [this, name, prompt](bool success, const wxStr
 auto& app = wxGetApp();
 transcript.EndExchange(success);
 if (success) {
-AddEntry("answer", text, FormatTokenUsage(session->GetLastUsage()));
+AddEntry("answer", text, FormatTokenUsage(session->GetLastUsage()), session->GetLastReasoning());
 app.SayText(U(format(GetTranslation("AgentAnswerReceived"), U(name))));
 }
 else {
@@ -324,6 +347,7 @@ else if (name=="model") {
 if (arg.empty()) ShowModelList();
 else ChangeModel(arg);
 }
+else if (name=="refresh") RefreshModels();
 else if (name=="effort") ChangeEffort(arg);
 else if (name=="undo") UndoLastExchange(false);
 else if (name=="retry") UndoLastExchange(true);
@@ -349,24 +373,58 @@ app.SayText(msg);
 AutoSave();
 }
 
-// Without argument: current level and list of levels; "default": level of the configuration
+// Without argument: current level and list of levels; "default": nothing is sent, the server chooses
 void AgentDialog::ChangeEffort (const wxString& arg) {
-static const std::vector<std::string> levels = AGENT_EFFORT_LEVELS;
+auto change = [this, arg](){
 std::string wanted = U(wxString(arg).Lower());
-if (wanted=="default") wanted = session->GetConfig().effort;
-bool valid = wanted.empty() || std::find(levels.begin(), levels.end(), wanted)!=levels.end();
+auto levels = session->GetEffortLevels();
+bool reset = wanted=="default", valid = reset || std::find(levels.begin(), levels.end(), wanted)!=levels.end();
 wxString msg;
-if (!arg.empty() && !valid) msg = U(format(GetTranslation("AgentEffortUnknown"), U(arg))) + "\n";
-else if (!arg.empty()) session->SetEffort(wanted);
-std::string current = session->GetEffort();
-msg += U(format(GetTranslation("AgentEffortCurrent"), current.empty()? GetTranslation("AgentEffortNone") : current));
-if (arg.empty() || !valid) {
+if (valid) session->SetEffort(reset? "" : wanted);
+else if (!wanted.empty() && !levels.empty()) msg = U(format(GetTranslation("AgentEffortUnknown"), U(arg))) + "\n";
+if (levels.empty()) msg += MSG("AgentEffortUnavailable");
+else msg += U(format(GetTranslation("AgentEffortCurrent"), GetEffortName(session->GetActiveEffort())));
+if (!valid && !levels.empty()) {
 std::string list;
 for (auto& l: levels) list += (list.empty()? "" : ", ") + l;
 msg += "\n" + U(format(GetTranslation("AgentEffortLevels"), list));
 }
 AddEntry("info", msg);
 wxGetApp().SayText(msg.BeforeFirst('\n'));
+AutoSave();
+};
+// Even an old list tells what the model can do. Without any, ask for it; if it fails, only the configuration can tell.
+if (AgentModels::GetKnown(session->GetConfig().url)) change();
+else session->ListModels([change](const AgentModelListPtr&, const wxString&){ change(); });
+}
+
+void AgentDialog::ShowEffortDialog () {
+if (IsBusy()) {
+wxBell();
+wxGetApp().SayText(MSG("AgentBusy"));
+return;
+}
+auto levels = session->GetEffortLevels();
+if (levels.empty()) {
+wxBell();
+wxGetApp().SayText(MSG("AgentEffortUnavailable"));
+return;
+}
+levels.insert(levels.begin(), "");
+wxArrayString names;
+int selection = 0;
+for (size_t i=0; i<levels.size(); i++) {
+names.push_back(U(GetEffortName(levels[i])));
+if (levels[i]==session->GetActiveEffort()) selection = i;
+}
+SingleChoiceDialog dlg(this, MSG("AgentChooseEffort"), MSG("AgentChooseEffortMsg"), names, selection);
+if (wxID_OK!=dlg.ShowModal()) return;
+int i = dlg.GetSelection();
+if (i<0) return;
+session->SetEffort(levels[i]);
+wxGetApp().SayText(U(format(GetTranslation("AgentEffortCurrent"), GetEffortName(levels[i]))));
+UpdateButtons();
+AutoSave();
 }
 
 void AgentDialog::SetCustomTitle (const wxString& title) {
@@ -375,30 +433,52 @@ customTitle.Trim(true).Trim(false);
 SetTitle(customTitle.empty()? defaultTitle : customTitle);
 }
 
+static wxString GetListError (const wxString& error) {
+return MSG("AIError") + " " + error;
+}
+
 void AgentDialog::ShowModelList () {
-bool started = session->ListModels([this](bool success, const std::vector<std::string>& models, const wxString& error){
-wxString text = success? FormatModelList(models, session->GetModel()) : MSG("AIError") + " " + error;
-AddEntry("info", text);
-wxGetApp().SayText(success? U(format(GetTranslation("AgentModelCount"), models.size())) : error);
+session->ListModels([this](const AgentModelListPtr& list, const wxString& error){
+auto models = list? list->GetNames(session->GetModel()) : std::vector<std::string>();
+AddEntry("info", list? FormatModelList(models, session->GetModel()) : GetListError(error));
+wxGetApp().SayText(list? U(format(GetTranslation("AgentModelCount"), models.size())) : error);
 });
-if (!started) AddEntry("info", MSG("AgentSendFailed"));
+}
+
+void AgentDialog::RefreshModels () {
+session->ListModels([this](const AgentModelListPtr& list, const wxString& error){
+wxString text = list? U(format(GetTranslation("AgentModelCount"), list->GetNames(session->GetModel()).size())) : GetListError(error);
+AddEntry("info", text);
+wxGetApp().SayText(text);
+AutoSave();
+}, true);
+}
+
+wxString AgentDialog::SetModel (const std::string& model) {
+bool hadEffort = !session->GetActiveEffort().empty();
+session->SetModel(model);
+UpdateButtons();
+if (!hadEffort || !session->GetActiveEffort().empty()) return wxEmptyString;
+session->SetEffort("");
+return U(format(GetTranslation("AgentEffortReset"), GetEffortName("")));
 }
 
 void AgentDialog::ChangeModel (const wxString& name) {
 std::string wanted = U(name);
-bool started = session->ListModels([this, wanted](bool success, const std::vector<std::string>& models, const wxString& error){
+session->ListModels([this, wanted](const AgentModelListPtr& list, const wxString& error){
 wxString text;
-if (!success) text = MSG("AIError") + " " + error;
-else if (std::find(models.begin(), models.end(), wanted)!=models.end()) {
-session->SetModel(wanted);
+const AgentModel* model = list? list->Find(wanted) : nullptr;
+if (!list) text = GetListError(error);
+else if (model) {
 text = MSG("AgentModelOK");
+wxString effort = SetModel(model->id);
+if (!effort.empty()) text << ". " << effort;
 }
-else text = MSG("AgentModelNotFound") + "\n" + FormatModelList(models, session->GetModel());
+else text = MSG("AgentModelNotFound") + "\n" + FormatModelList(list->GetNames(session->GetModel()), session->GetModel());
 AddEntry("info", text);
 wxGetApp().SayText(text.BeforeFirst('\n'));
 AutoSave();
 });
-if (!started) AddEntry("info", MSG("AgentSendFailed"));
 }
 
 void AgentDialog::ShowModelDialog () {
@@ -406,27 +486,25 @@ if (!session || IsBusy()) {
 wxBell();
 return;
 }
-session->ListModels([this](bool success, const std::vector<std::string>& models, const wxString& error){
-if (!success) {
-wxMessageBox(error, MSG("Error"), wxICON_ERROR | wxOK, this);
-return;
-}
+session->ListModels([this](const AgentModelListPtr& list, const wxString& error){
+auto models = list? list->GetNames(session->GetModel()) : std::vector<std::string>();
 if (models.empty()) {
-wxMessageBox(MSG("AgentNoModel"), MSG("Error"), wxICON_ERROR | wxOK, this);
+wxMessageBox(list? MSG("AgentNoModel") : error, MSG("Error"), wxICON_ERROR | wxOK, this);
 return;
 }
 wxArrayString names;
 int selection = 0;
+auto current = list->Find(session->GetModel());
 for (size_t i=0; i<models.size(); i++) {
 names.push_back(U(models[i]));
-if (models[i]==session->GetModel()) selection = i;
+if (models[i]==(current? current->id : session->GetModel())) selection = i;
 }
 SingleChoiceDialog dlg(this, MSG("AgentChooseModel"), MSG("AgentChooseModelMsg"), names, selection);
 if (wxID_OK!=dlg.ShowModal()) return;
 int i = dlg.GetSelection();
 if (i<0) return;
-session->SetModel(models[i]);
-wxGetApp().SayText(U(format(GetTranslation("AgentModelChanged"), models[i])));
+wxString effort = SetModel(models[i]);
+wxGetApp().SayText(U(format(GetTranslation("AgentModelChanged"), models[i])) + (effort.empty()? wxString() : ". " + effort));
 AutoSave();
 });
 }
@@ -729,6 +807,8 @@ menu.Append(IDM_AGENT_SAVE_AS, MSG("AgentSaveAs") + "...\tCtrl+Shift+S");
 menu.Append(IDM_AGENT_OPEN, MSG("AgentOpenConversation") + "...\tCtrl+O");
 menu.Append(IDM_AGENT_CLEAR, MSG("AgentClear") + "\tCtrl+Shift+L");
 menu.Append(IDM_AGENT_MODEL, MSG("AgentChooseModel") + "...\tCtrl+M");
+menu.Append(IDM_AGENT_EFFORT, MSG("AgentChooseEffort") + "...");
+menu.Enable(IDM_AGENT_EFFORT, effortButton->IsEnabled());
 menu.Append(IDM_AGENT_CANCEL, MSG("AgentCancel") + "\tShift+Esc");
 menu.AppendSeparator();
 menu.Append(IDM_AGENT_CLOSE, MSG("AgentClose"));
@@ -758,6 +838,7 @@ ClearAgent();
 wxGetApp().SayText(MSG("AgentCleared"));
 break;
 case IDM_AGENT_MODEL: ShowModelDialog(); break;
+case IDM_AGENT_EFFORT: ShowEffortDialog(); break;
 case IDM_AGENT_CANCEL: CancelRequest(); break;
 case IDM_AGENT_SAVE: SaveConversation(); break;
 case IDM_AGENT_SAVE_AS: SaveConversationAs(); break;

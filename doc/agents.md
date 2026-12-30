@@ -45,14 +45,21 @@ Command | Effect
 `/clear` | Clear the conversation
 `/model` | List available models
 `/model name` | Use another model
+`/refresh` | Ask the server for its list of models again, without waiting for the end of the cache (see `modelCacheHours` in the Configuration section). If it fails, the previous list is kept
 `/effort` | Show the current reasoning level and the possible levels
-`/effort level` | Change the reasoning level: `none`, `minimal`, `low`, `medium`, `high` or `xhigh`, or `default` to use the level of the configuration again. The level is only sent to the server where `${effort}` appears in `extraBody` (see the Configuration section). It is saved with the conversation
+`/effort level` | Change the reasoning level, for example `/effort high`, or `/effort default` to send no level and let the server choose (see Reasoning level in the Configuration section). It is saved with the conversation
 `/undo` | Remove the last exchange (your message and the answer) from the conversation
 `/retry` | Remove the last exchange and send the same message again
 `/save` | Save the conversation, as Ctrl+S
 `/title text` | Change the title of the window. Without text, the default title (name of the agent and workspace) is used again. The title is saved with the conversation
 `/tokens` | Show the number of tokens used since the beginning of the conversation, and the size of the context at the last request
 `/help` | Show the list of commands and shortcuts
+
+The Model button shows the current model and lets you choose another one, as Ctrl+M. The Effort button shows the reasoning level and lets you choose among the levels of the current model; it is disabled if the level can't be chosen with this model. If you choose a model which doesn't have the current level, the level goes back to the default.
+
+Models are sorted alphabetically. Those which can't read or write text, according to the server, aren't listed, but `/model name` accepts them.
+
+When the server gives the reasoning of the model, it is shown before the answer, in a single block for all the steps of the exchange. The block is closed at first: press Enter on its title to open it. The reasoning is neither copied with the message nor exported.
 
 Answers are displayed once complete, as written by the model, usually in markdown. Each tool call made by the agent is shown on a single line, with its name, its parameters, and the first line of its result.
 
@@ -275,7 +282,8 @@ shell | string | cmd /s /c "${command}" | Command line used by `run_command`. `$
 maxToolIterations | integer | 15 | Maximum number of successive tool call rounds for a single message. When exceeded, the agent stops with an error
 limits | object | | Limits on the size of tool results (see below)
 extraBody | object | | Additional parameters added as is to the body of each request, for parameters specific to a server or a model. `${effort}` is replaced by the current reasoning level (see below)
-effort | string | | Reasoning level at the start of the conversation: `none`, `minimal`, `low`, `medium`, `high` or `xhigh`. It can be changed later with `/effort`
+modelCacheHours | number | 24 | How long the list of models given by the server is kept, in hours. `0` means that the server is asked each time. The list is shared by the agents which have the same `url`, and saved in the file `agent-models.json` of the local user directory, without the headers
+effort | string | | Reasoning level at the start of the conversation: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. It is ignored if the model doesn't have this level. It can be changed later with the Effort button or `/effort`
 conversationsDir | string | | Directory where conversations are saved automatically, also proposed when saving or opening a conversation. By default, the `conversations` directory next to the `config` directory containing `agents.json`: in the user configuration directory, or in the directory of the application. A relative path is relative to the workspace root: `.` is the workspace root itself, `.agents` its subdirectory `.agents`. Missing directories are created
 
 ### System prompt and context files
@@ -332,17 +340,20 @@ Keep in mind that a command can do much more than it seems with some of its opti
 
 ### Reasoning level
 
-Servers don't all expect the reasoning level in the same way. It is therefore only sent where you write `${effort}` in `extraBody`, in the format expected by your server. For example, with OpenRouter:
+By default, no reasoning level is sent: the server chooses. As soon as you choose a level (`effort` key, Effort button or `/effort`), it is sent in the format of OpenRouter, `"reasoning": { "effort": "high" }`, added to the other settings of `reasoning` in `extraBody` if there are some.
+
+The levels which can be chosen are those the server announces for the current model in its list of models. If it only tells that the model accepts the parameter `reasoning_effort`, they are `low`, `medium` and `high`. Otherwise, the level can't be chosen, and isn't sent.
+
+Many servers, such as local servers or the OpenAI API, tell nothing about their models. In this case, write `${effort}` in `extraBody`, where your server expects the level: all levels can then be chosen, but the server may refuse some of them. For example, with the OpenAI API and servers following it:
 
 ```json
 "effort": "medium",
-"extraBody": { "reasoning": { "enabled": true, "effort": "${effort}" } }
+"extraBody": { "reasoning_effort": "${effort}" }
 ```
 
-With the OpenAI API, and servers following it: `"extraBody": { "reasoning_effort": "${effort}" }`.
+When `${effort}` is used, the level is only sent there. When no level is chosen, a value which is only `${effort}` is removed with its key.
 
-When no level is set (no `effort` key, and no `/effort` command), a value which is only `${effort}` is removed with its key: the default of the server is then used.
-Whatever the level, the reasoning of the model isn't displayed, but it is kept in the conversation and sent back to the server with the next requests, as some models require.
+The reasoning of the model is kept in the conversation and sent back to the server with the next requests, as some models require.
 
 ### Limits
 

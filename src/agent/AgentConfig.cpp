@@ -54,6 +54,7 @@ if (j.contains("extraBody") && j["extraBody"].is_object()) c.extraBody = j["extr
 else c.extraBody = json::object();
 if (!c.url.empty() && c.url.back()!='/') c.url += '/';
 c.maxToolIterations = j.value("maxToolIterations", 15);
+c.modelCacheHours = j.value("modelCacheHours", c.modelCacheHours);
 // "tools": absent = all tools; array = only these tools; object = permission of each listed tool, "*" for the other ones
 if (j.contains("tools")) {
 auto& t = j["tools"];

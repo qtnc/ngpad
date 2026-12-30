@@ -6,8 +6,9 @@
 #include<vector>
 
 // Display journal of a conversation: what is shown in the window, saved with the conversation to show it identically when it is opened again.
-// Each entry is {"kind": "prompt"|"answer"|"error"|"info"|"tool", "text": ..., "stats": ..., "time": ...}, and is designated by its number.
+// Each entry is {"kind": "prompt"|"answer"|"error"|"info"|"tool", "text": ..., "stats": ..., "reasoning": ..., "time": ...}, and is designated by its number.
 // The time is in UTC, for example 2026-12-29T16:25:00Z. It is missing in old conversations.
+// The reasoning is only the one of an answer; it is neither copied nor exported.
 // Knows nothing about the control which displays the entries.
 class AgentTranscript {
 private:
@@ -35,7 +36,7 @@ wxString ToText (bool markdown) const;
 // Without the exchange in progress
 nlohmann::json GetCompletedEntries () const;
 // Return the new entry; the reference is valid until the next modification
-const nlohmann::json& Add (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString);
+const nlohmann::json& Add (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString, const std::string& reasoning = "");
 void Clear ();
 // Replace everything by a saved journal; unknown entries are ignored
 void Restore (const nlohmann::json& saved);

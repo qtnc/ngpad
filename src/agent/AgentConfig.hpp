@@ -8,8 +8,8 @@
 
 #define AGENTS_CONFIG_FILENAME "config/agents.json"
 #define DEFAULT_AGENT_SHELL "cmd /s /c \"${command}\""
-// Reasoning levels accepted by /effort, substituted to ${effort} in extraBody
-#define AGENT_EFFORT_LEVELS { "none", "minimal", "low", "medium", "high", "xhigh" }
+// Reasoning levels, from the lowest to the highest
+#define AGENT_EFFORT_LEVELS { "none", "minimal", "low", "medium", "high", "xhigh", "max" }
 
 struct AgentLimits {
 int readMaxLines = 500;
@@ -27,13 +27,14 @@ enum class ToolPermission { Default, Allow, Ask, Deny };
 
 struct AgentConfig {
 std::string name, api, url, model, systemPrompt, shell;
-std::string effort; // Initial reasoning level, empty if none; only used through ${effort} in extraBody
+std::string effort; // Initial reasoning level, empty to let the server choose
 std::string conversationsDir; // As given in the configuration: empty = default directory, relative = from the workspace root
 nlohmann::json headers, extraBody;
 double temperature = -1;
 int maxTokens = -1;
 int timeout = 600;
 int maxToolIterations = 15;
+double modelCacheHours = 24; // How long the list of models is kept; 0 = always asked again
 // "tools" key: value given to each listed tool, and to the other tools ("*"). Without "*", tools not listed are absent.
 // The effective permission of a tool is computed by AgentTools::GetPermission.
 std::map<std::string, ToolPermission> toolSettings;

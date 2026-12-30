@@ -385,7 +385,7 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étapes 1 à 6 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 à 6b faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
@@ -516,11 +516,22 @@ Chacune compile et se teste seule :
    - Compilé en debug seulement (`NGPadd.exe`) ; `NGPad.exe` ne contient pas encore la liste.
    - Pour refaire un tel test hors dépôt : un objet de test en plus, lié avec ceux d'`objd/` (sans `AgentEditor.o` ni `AgentWebViewTest.o`, restes d'anciennes sources), dans une copie du dossier de l'application. Les compilations debug exigent un `testplugin.lua`, même vide, sinon une erreur bloque le démarrage. `wxModalDialogHook` répond aux boîtes de message. Changer `APPDATA` n'a pas d'effet sur le répertoire utilisateur.
    - Modifier `App.hpp` recompile presque tout (7 minutes avec `-j4`).
-6b. Modèles et raisonnement (décidé le 2026-12-30, pas commencé) : section « Modèles et raisonnement ». À faire dans une nouvelle conversation, **seulement quand l'utilisateur aura testé la liste des conversations** (étape 6).
+6b. **Fait le 2026-12-30, pas encore écouté par l'utilisateur.** Modèles et raisonnement : section « Modèles et raisonnement », dont voici la réalisation.
+   - Réponses de l'utilisateur : pas de bouton « Actualiser », car `SingleChoiceDialog` est générique (utilisée à cinq autres endroits), seulement `/refresh` ; serveur muet : effort grisé sauf si `extraBody` contient `${effort}` ; sans liste d'efforts : `low`, `medium`, `high` si `reasoning_effort` est annoncé, sinon grisé ; `/effort default` n'envoie rien.
+   - `AgentModels.*` : liste par URL en mémoire et dans `agent-models.json` (`GetUserLocalDir()`), avec sa date. Une URL qui contient `@` ou `?` n'est pas écrite sur le disque (mot de passe ou clé possible). Une seule requête quand plusieurs fenêtres la demandent. Clé de configuration `modelCacheHours`.
+   - `AgentRequest.*` : création d'une requête et lecture de la réponse, communes à la conversation et à la liste.
+   - `AgentSession::UpdateModels` demande la liste en arrière-plan à l'ouverture, sans bloquer. `ListModels` (demandée par l'utilisateur) laisse la session occupée et peut s'annuler ; seul le résultat est ignoré, la requête continue. Liste périmée et serveur en panne : l'ancienne liste sert, sauf pour `/refresh`, qui affiche l'erreur et la garde.
+   - **Défaut corrigé** : pendant la demande de la liste, l'enregistrement automatique omettait le dernier échange jusqu'à l'enregistrement suivant.
+   - Effort : `GetEffort` = choix, `GetActiveEffort` = ce qui est envoyé (vide si le modèle n'a pas ce niveau ou si ses capacités sont inconnues), affiché par le bouton. Les libellés sont mis à jour par `UpdateButtons` (événement idle), donc aussi quand la liste arrive dans une autre fenêtre. Boutons : Alt+O et Alt+F.
+   - Dans la réponse d'OpenRouter du 2026-12-30, aucun des 103 modèles à raisonnement sans liste d'efforts n'annonce `reasoning_effort` : ils sont tous grisés. La règle sert à six autres modèles, dont `openrouter/free` et `openrouter/auto`.
+   - Raisonnement : clé `reasoning` de l'entrée `answer`. Converti par md4c, comme la réponse. Tab saute le contenu d'un bloc fermé. Les anciennes conversations n'ont pas de bloc.
+   - Vérifié par script sur un bureau invisible, avec un faux serveur, avec Edge et avec IE (49 vérifications chacun). Non vérifié : lecteurs d'écran, vrai serveur, clavier réel. Compilé en debug seulement.
 7. Documentation (`doc/agents.md`), traductions, `z.bat`.
 8. Ensuite, séparément : streaming, puis images jointes (point 4) avec le bouton « Joindre ».
 
 ### Modèles et raisonnement (étape 6b)
+Plan d'origine ; pour ce qui a été décidé ensuite et réalisé, voir l'étape 6b ci-dessus.
+
 Demandé par l'utilisateur le 2026-12-30. Vérifié le même jour dans la réponse de `https://openrouter.ai/api/v1/models` (491 modèles).
 - **Cache** : 24 heures (décidé), durée configurable dans `defaults` ou par agent, par exemple `modelCacheHours` **(nom proposé)** ; 0 = pas de cache.
   - Aujourd'hui, `modelListCache` (par URL, partagé entre les fenêtres) est seulement en mémoire et n'expire jamais. Pour que 24 heures aient un sens, l'enregistrer sur le disque avec sa date, dans `GetUserLocalDataDir()` **(proposé)**. N'y mettre que la liste, jamais les en-têtes (clés API).
@@ -536,7 +547,7 @@ Demandé par l'utilisateur le 2026-12-30. Vérifié le même jour dans la répon
   - Les capacités doivent être connues dès l'ouverture de la fenêtre : si le cache est vide ou périmé, demander la liste en arrière-plan. `ListModels` passe par `StartRequest`, qui met la session en `busy` et bloquerait l'envoi d'un message : il faut une requête indépendante.
 - **Raisonnement affiché** : **un seul bloc par réponse** (décidé), `<details>` fermé, avant la réponse, qui réunit le raisonnement de toutes les étapes de l'échange. **Exclu de « Copier ce message » et de l'export Markdown** (décidé), et de l'export texte par cohérence. Sources : `reasoning`, `reasoning_content`, sinon les textes de `reasoning_details` (parfois chiffrés ou résumés) ; pas de bloc s'il n'y a pas de texte. Nouvelle clé facultative de l'entrée `answer` du journal. IE ne connaît pas `<details>` : bouton avec `aria-expanded` pour ce moteur.
 
-À décider avec l'utilisateur au début de l'étape :
+Points tranchés le 2026-12-30 (réponses à l'étape 6b) :
 - la réactualisation manuelle proposée ci-dessus (bouton « Actualiser » et `/refresh`) ;
 - serveur qui n'annonce rien sur le raisonnement (serveur local, OpenAI) : bouton grisé, sauf si `extraBody` contient `${effort}` **(proposé)** ;
 - modèle avec `reasoning` mais sans liste d'efforts : proposer `low`, `medium`, `high` si `supported_parameters` contient `reasoning_effort`, sinon griser **(proposé)** ;
