@@ -21,7 +21,7 @@ wxString agent;
 wxString root; // Absolute, as saved; see GetConversationRoot
 wxString rootRelative; // From the directory of the file to the root, with '/'; empty if the file isn't under the root
 bool old = false; // Written before preview and rootRelative existed
-wxDateTime date; // Modification date of the file, only set by ReadConversationInfo
+wxDateTime date; // Last message; if unknown, modification date of the file, only set by ReadConversationInfo
 
 static ConversationInfo FromJson (const nlohmann::json& data);
 };
@@ -46,11 +46,13 @@ wxString GetConversationRoot (const ConversationInfo& info, const wxString& path
 // Beginning of the first message of the user, on a single line
 std::string MakeConversationPreview (const nlohmann::json& messages);
 
-// Read only the metadata of a conversation, at the beginning of the file; old files without preview are read entirely.
+// Read only the metadata of a conversation, at the beginning of the file; old files without preview or lastMessage are read entirely.
 // The result is kept in memory until the date of the file changes. An unreadable file is only reported on the console. Main thread only.
 bool ReadConversationInfo (const wxString& path, ConversationInfo& info);
 // Read and check a conversation file (format and version)
 bool ReadConversationFile (const wxString& path, nlohmann::json& data, wxString& error);
+// Change the title of a conversation which isn't open in a window. Neither the other values nor the date of the last message change.
+bool RenameConversationFile (const wxString& path, const wxString& title, wxString& error);
 // Write through a temporary file, so that a crash never leaves a truncated file. Missing directories are created.
 bool WriteConversationFile (const wxString& path, const nlohmann::ordered_json& data, wxString& error);
 

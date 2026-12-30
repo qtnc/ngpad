@@ -4,11 +4,13 @@
 #include "nlohmann/json.hpp"
 #include "AgentTranscript.hpp"
 #include "AgentWebView.hpp"
+#include "AgentConversationList.hpp"
 #include<memory>
 #include<vector>
 
-class AgentDialog: public wxDialog, public AgentWebViewListener {
+class AgentDialog: public wxDialog, public AgentWebViewListener, public AgentConversationListListener {
 private:
+AgentConversationList* list = nullptr;
 std::unique_ptr<AgentWebView> view;
 wxTextCtrl* prompt = nullptr;
 wxButton *sendButton = nullptr, *stopButton = nullptr, *menuButton = nullptr;
@@ -19,6 +21,7 @@ wxString defaultTitle, customTitle;
 wxString filePath; // File where the conversation is saved, empty if not saved yet
 bool autoFile = false; // filePath was created by the automatic save, in the conversations directory
 bool autoSaveErrorShown = false;
+wxDateTime openedDate; // Date of the conversation when it was opened, for old files whose messages have no date
 
 // Add an entry to the journal and show it
 void AddEntry (const std::string& kind, const wxString& text, const wxString& stats = wxEmptyString);
@@ -45,6 +48,11 @@ void OnPageFocus () override;
 void OnPageLeave (bool forward) override;
 void OnPageCopy (size_t entry) override;
 
+void UpdateList ();
+void OnListOpen (const wxString& path, bool newWindow) override;
+void OnListRename (const wxString& path, const wxString& title) override;
+void OnListDelete (const wxString& path) override;
+
 public:
 AgentDialog (wxWindow* parent, const wxString& title, const struct AgentConfig& config, const wxString& root);
 ~AgentDialog ();
@@ -54,7 +62,8 @@ const wxString& GetFilePath () const { return filePath; }
 
 void ShowAgent (bool focusPrompt = true);
 bool IsBusy ();
-void ClearAgent ();
+// save: false to abandon the current conversation, when its file was deleted
+void ClearAgent (bool save = true);
 void Send (const wxString& prompt);
 void SendPrompt (const wxString& prompt);
 void ExecuteCommand (const wxString& name, const wxString& arg);

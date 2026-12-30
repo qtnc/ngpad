@@ -12,11 +12,32 @@ static bool IsKnownKind (const std::string& kind) {
 return kind=="prompt" || kind=="answer" || kind=="error" || kind=="info" || kind=="tool";
 }
 
-static wxString FormatTime (const std::string& time) {
-wxString text = U(time), format = U(wxGetApp().GetConfig().get("agent_date_format", DEFAULT_DATE_FORMAT));
+wxDateTime AgentTranscript::ParseTime (const std::string& time) {
+wxString text = U(time);
 wxDateTime dt;
-if (format.empty() || !text.EndsWith("Z", &text) || !dt.ParseISOCombined(text)) return wxEmptyString;
-return dt.FromUTC().Format(format);
+if (!text.EndsWith("Z", &text) || !dt.ParseISOCombined(text)) return wxInvalidDateTime;
+return dt.FromUTC();
+}
+
+std::string AgentTranscript::TimeToString (const wxDateTime& date) {
+return U(date.ToUTC().FormatISOCombined() + "Z");
+}
+
+wxString AgentTranscript::FormatDate (const wxDateTime& date, bool always) {
+wxString format = U(wxGetApp().GetConfig().get("agent_date_format", DEFAULT_DATE_FORMAT));
+if (format.empty() && always) format = DEFAULT_DATE_FORMAT;
+return format.empty() || !date.IsValid()? wxString() : date.Format(format);
+}
+
+wxDateTime AgentTranscript::GetLastMessageTime (const json& entries) {
+if (entries.is_array()) for (size_t i=entries.size(); i-->0; ) {
+auto& entry = entries[i];
+if (!entry.is_object() || !entry.contains("time") || !entry["time"].is_string()) continue;
+std::string kind = entry.value("kind", "");
+if (kind!="answer" && (kind!="prompt" || U(entry.value("text", "")).Trim(false).StartsWith("/"))) continue;
+return ParseTime(entry["time"].get<std::string>());
+}
+return wxInvalidDateTime;
 }
 
 wxString AgentTranscript::GetTitle (const json& entry) {
@@ -26,7 +47,7 @@ if (kind=="prompt") title = MSG("AgentPromptTitle");
 else if (kind=="answer") title = MSG("AgentAnswerTitle");
 else if (kind=="error") title = MSG("AgentErrorTitle");
 else return wxEmptyString;
-if (entry.contains("time") && entry["time"].is_string()) time = FormatTime(entry["time"].get<std::string>());
+if (entry.contains("time") && entry["time"].is_string()) time = FormatDate(ParseTime(entry["time"].get<std::string>()));
 return time.empty()? title : title + ", " + time;
 }
 
@@ -54,7 +75,7 @@ return json(entries.begin(), entries.begin() +pendingStart);
 }
 
 const json& AgentTranscript::Add (const std::string& kind, const wxString& text, const wxString& stats) {
-json entry = { {"kind", kind}, {"text", U(text)}, {"time", U(wxDateTime::Now().ToUTC().FormatISOCombined() + "Z")} };
+json entry = { {"kind", kind}, {"text", U(text)}, {"time", TimeToString(wxDateTime::Now())} };
 if (!stats.empty()) entry["stats"] = U(stats);
 entries.push_back(entry);
 return entries.back();

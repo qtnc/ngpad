@@ -1,6 +1,7 @@
 #include "AgentConversation.hpp"
 #include "AgentConfig.hpp"
 #include "AgentSession.hpp"
+#include "AgentTranscript.hpp"
 #include "../app/App.hpp"
 #include "../common/println.hpp"
 #include <wx/filename.h>
@@ -134,6 +135,8 @@ info.rootRelative = GetString(data, "rootRelative");
 info.old = !data.contains("preview");
 if (!info.old) info.preview = GetString(data, "preview");
 else if (data.contains("messages")) info.preview = U(MakeConversationPreview(data["messages"]));
+info.date = AgentTranscript::ParseTime(U(GetString(data, "lastMessage")));
+if (!info.date.IsValid() && data.contains("transcript")) info.date = AgentTranscript::GetLastMessageTime(data["transcript"]);
 return info;
 }
 
@@ -198,14 +201,14 @@ MetadataReader reader;
 json::sax_parse(in, &reader);
 if (!reader.error.empty()) throw std::runtime_error(reader.error);
 // Old file, or keys in another order
-if (reader.data.contains("preview") && reader.data.contains("version")) CheckConversationFormat(reader.data);
+if (reader.data.contains("preview") && reader.data.contains("version") && reader.data.contains("lastMessage")) CheckConversationFormat(reader.data);
 else {
 wxString error;
 in.close();
 if (!ReadConversationFile(path, reader.data, error)) throw std::runtime_error(U(error));
 }
 entry.info = ConversationInfo::FromJson(reader.data);
-entry.info.date = date;
+if (!entry.info.date.IsValid()) entry.info.date = date;
 entry.valid = true;
 } catch (std::ios_base::failure& e) {
 println("Conversation ignored: {}: {}", U(path), e.what());
@@ -232,6 +235,26 @@ error = U(format(GetTranslation("AgentConversationLoadError"), U(path), e.what()
 return false;
 }
 return true;
+}
+
+bool RenameConversationFile (const wxString& path, const wxString& title, wxString& error) {
+ConversationInfo info;
+nlohmann::ordered_json data = nlohmann::ordered_json::object();
+json checked;
+if (!ReadConversationFile(path, checked, error)) return false;
+try {
+std::ifstream in(UFN(path), std::ios::binary);
+auto saved = nlohmann::ordered_json::parse(in);
+// Before the big values, for ReadConversationInfo. The order of the keys is kept.
+data["title"] = U(title);
+for (auto& [key, value]: saved.items()) if (key!="title") data[key] = value;
+} catch (std::exception& e) {
+error = U(format(GetTranslation("AgentConversationLoadError"), U(path), e.what()));
+return false;
+}
+// The date of the file will no longer be the one of the conversation
+if (!data.contains("lastMessage") && ReadConversationInfo(path, info)) data["lastMessage"] = AgentTranscript::TimeToString(info.date);
+return WriteConversationFile(path, data, error);
 }
 
 bool WriteConversationFile (const wxString& path, const nlohmann::ordered_json& data, wxString& error) {

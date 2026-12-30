@@ -385,25 +385,25 @@ Plan détaillé : section « Refonte de la fenêtre d'agent ». Ce qui suit gard
 
 ## Refonte de la fenêtre d'agent (plan du 2026-12-29)
 
-Discutée le 2026-12-29, étapes 1 à 5 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
+Discutée le 2026-12-29, étapes 1 à 6 faites (branche `agent-window`), les étapes 3 et 4 écoutées par l'utilisateur. Remplace les points « à préciser » de 5b. Les points marqués **(proposé)** n'ont pas été explicitement validés par l'utilisateur.
 
 ### Disposition
 - À gauche, la liste des conversations ; à droite, la vue web avec la conversation en cours ; en bas, le prompt sur toute la largeur ; dessous, une ligne de boutons.
-- Ordre de Tab : liste, page, prompt, boutons. F6 / Shift+F6 : liste, page, prompt. Focus dans le prompt à l'ouverture et après un envoi. Un raccourci masque la liste (état gardé dans la configuration) **(proposé)**.
+- Ordre de Tab : liste, page, prompt, boutons. F6 / Shift+F6 : liste, page, prompt. Focus dans le prompt à l'ouverture et après un envoi. Pas de raccourci pour masquer la liste (idée abandonnée pour le moment, 2026-12-30).
 - Boutons **(proposé)** : Envoyer, Arrêter, Menu (contenu de l'actuel menu contextuel). Envoyer et Arrêter sont distincts : un bouton qui change de nom sous le focus est déroutant avec un lecteur d'écran. Ne pas laisser le focus sur un bouton qu'on désactive. « Joindre » viendra avec les images (point 4).
 - Ctrl+Entrée envoie (Shift+Entrée jusqu'au 2026-12-29, à cause du saut rapide, qui a disparu), Entrée insère une ligne, Shift+Échap annule ; Échap seul ne fait rien. Le prompt reste modifiable pendant une requête, seul l'envoi est bloqué **(proposé)**.
 
 ### Liste des conversations
-- Contenu : conversations dont la racine est celle de la fenêtre, tous agents confondus (réunion des `GetConversationsDir` de tous les agents configurés, sans doublon). Les fichiers enregistrés ailleurs s'ouvrent avec Ctrl+O, qui garde le sélecteur de fichiers.
-- Colonnes : titre personnalisé, sinon début du premier message ; date ; agent s'il y en a plusieurs. Plus récente en premier.
-- **Les flèches ne chargent rien.** Entrée ouvre dans la fenêtre, Ctrl+Entrée dans une autre fenêtre (validé). F2 renomme, Suppr met à la corbeille après confirmation **(proposé)**.
-- Contrôle : `wxListView` avec `wxLC_EDIT_LABELS` (décidé par l'utilisateur le 2026-12-29). Le titre se modifie directement dans la liste, sans boîte de dialogue ; il est donc seul dans la première colonne, la date et l'agent dans les suivantes.
+- **Révisé le 2026-12-30 (demandé par l'utilisateur)**, prioritaire sur la suite de cette section : liste filtrée par racine **et par agent** ; Maj+Entrée (et non Ctrl+Entrée) ou Maj+double-clic pour une nouvelle fenêtre ; tri par date du dernier message. Voir l'étape 6.
+- Contenu : conversations de l'agent de la fenêtre dont la racine est celle de la fenêtre, dans son `GetConversationsDir`. Les fichiers enregistrés ailleurs s'ouvrent avec Ctrl+O, qui garde le sélecteur de fichiers.
+- Colonnes : titre personnalisé, sinon début du premier message ; date du dernier message. Plus récente en premier.
+- **Les flèches ne chargent rien.** Entrée ou double-clic ouvre dans la fenêtre, Maj+Entrée ou Maj+double-clic dans une autre fenêtre. F2 renomme, Suppr met à la corbeille après confirmation.
+- Contrôle : `wxListView` avec `wxLC_EDIT_LABELS` (décidé par l'utilisateur le 2026-12-29). Le titre se modifie directement dans la liste, sans boîte de dialogue ; il est donc seul dans la première colonne, la date dans la suivante.
 - Entrée :
-  - fonctionne aussi si l'agent est différent : la fenêtre recrée sa session (`AgentSession`) avec la configuration de cet agent. Aujourd'hui, `App::OpenAgentConversation` ouvre une nouvelle fenêtre dans ce cas ;
-  - refusée avec une annonce si l'agent travaille ; Ctrl+Entrée reste possible ;
+  - refusée avec une annonce si l'agent travaille ; Maj+Entrée reste possible ;
   - conversation déjà ouverte dans une autre fenêtre (`FindAgentByFile`) : cette fenêtre passe devant ;
   - un prompt commencé n'est jamais perdu : il reste dans la zone de saisie **(proposé)**.
-- Les autorisations de session ne suivent pas : nouvelle session, nouvelles autorisations. À vérifier aussi quand l'agent est le même : aujourd'hui elles sont gardées, puisque la session est réutilisée.
+- Les autorisations de session ne suivent pas : nouvelle session, nouvelles autorisations. Vaut aussi quand l'agent est le même (`AgentSession::Restore`, fait à l'étape 6).
 - Suppr sur la conversation affichée : refusée si l'agent travaille, sinon la fenêtre repart sur une conversation vide, sans que l'enregistrement automatique recrée le fichier.
 - Renommer une conversation ouverte dans une autre fenêtre passe par cette fenêtre, sinon elle écraserait le nouveau titre.
 - Mise à jour : après chaque enregistrement automatique, et quand la fenêtre redevient active (les autres fenêtres et programmes écrivent aussi). Garder la sélection ; ne pas reconstruire la liste si rien n'a changé (le lecteur d'écran relirait).
@@ -500,15 +500,49 @@ Chacune compile et se teste seule :
 5. **Fait le 2026-12-29, pas encore essayé par l'utilisateur.** Stockage : `rootRelative`, `preview`, exclusion du dossier dans les outils.
    - Racine à l'ouverture (`GetConversationRoot`, à utiliser aussi pour le filtre de la liste) : `rootRelative` si le dossier existe ; sinon, pour un ancien fichier (sans `preview`), la racine de la fenêtre si le fichier est dans le `conversationsDir` **relatif** d'un des agents pour cette racine ; sinon `root`. Le dossier global et les chemins absolus sont exclus de cette règle : ils mélangent les projets, même quand ils se trouvent sous la racine de la fenêtre (cas de ce dépôt). Avec Shift+F11, il n'y a pas de fenêtre : la racine du document actif est utilisée.
    - Limite : déplacer à la main un fichier de conversation dans un autre dossier change la racine calculée, puisque `rootRelative` part du dossier du fichier.
-   - `ReadConversationInfo` : lecture SAX, arrêt à `systemPrompt` ou au premier objet ou tableau. Donc **toute nouvelle métadonnée doit être une valeur simple, écrite avant `systemPrompt`**. Résultat gardé en mémoire selon la date du fichier, y compris pour un fichier invalide (un seul `println`). Pas encore appelée par l'interface : ce sera l'étape 6. Fil principal seulement.
+   - `ReadConversationInfo` : lecture SAX, arrêt à `systemPrompt` ou au premier objet ou tableau. Donc **toute nouvelle métadonnée doit être une valeur simple, écrite avant `systemPrompt`**. Résultat gardé en mémoire selon la date du fichier, y compris pour un fichier invalide (un seul `println`). Fil principal seulement.
    - Outils (`ToolContext::IsConversationPath`) : le dossier est refusé même s'il est donné explicitement, avec un message au modèle ; `read_file`, `edit_file` et les commandes ne sont pas concernés. Si le dossier contient la racine (`"."`, `".."`), seuls les `*.chat.json` sont exclus. Seul le dossier de l'agent en cours est exclu, pas celui d'un autre agent qui aurait un autre `conversationsDir`.
    - **Défaut corrigé dans `MakeAbsolutePath`** : un `.` ou `..` final restait dans le chemin. `list_files` avec `..` listait donc le dossier parent de la racine sans demander, et `.` aurait contourné l'exclusion.
-6. Liste des conversations, changement d'agent dans la fenêtre, renommer, supprimer.
+6. **Fait le 2026-12-30, pas encore écouté par l'utilisateur.** Liste des conversations (`AgentConversationList`) : ouvrir, renommer, supprimer.
+   - Filtre par agent : la conversation d'un autre agent s'ouvrirait avec les outils et les droits de cet autre agent, sans que rien ne le signale dans la fenêtre. Conséquence : pas de changement d'agent dans une fenêtre, pas de colonne agent. Les autres conversations s'ouvrent avec Ctrl+O, dans une nouvelle fenêtre. Celles d'un agent renommé ou supprimé de la configuration ne sont dans aucune liste.
+   - Tri : nouvelle métadonnée `lastMessage` (UTC), date du dernier prompt (commandes exclues) ou de la dernière réponse. La date du fichier ne convenait pas : il est réécrit en fermant la fenêtre, en ouvrant une autre conversation, en renommant et en changeant de modèle. Anciens fichiers : dates du journal, sinon date du fichier, conservée ensuite dans `lastMessage`. Une conversation remonte à la fin de l'échange, quand elle est enregistrée.
+   - Mise à jour ligne par ligne (`Update`), après chaque enregistrement et à l'activation de la fenêtre. La conversation affichée est sélectionnée quand elle change, sauf si le focus est dans la liste.
+   - F2 sur une conversation sans titre propose le début du premier message ; vider le titre l'enlève. Une conversation ouverte ailleurs est renommée par sa fenêtre.
+   - Suppr : refusé si la conversation est ouverte dans une autre fenêtre, ou si l'agent y travaille. Conversation affichée supprimée : la fenêtre repart à vide, titre compris.
+   - Ouvrir une conversation oublie les autorisations de session, et reprend le modèle et l'effort de la configuration si le fichier n'en contient pas (avant : ceux de la conversation précédente).
+   - Ordre de Tab et F6 : liste, page, prompt. Alt+C : liste. Maj+Tab au début de la page va dans la liste.
+   - À savoir : `/clear` garde le titre personnalisé (décidé auparavant), donc deux conversations de la liste peuvent porter le même titre.
+   - Vérifié par script sur un bureau invisible, avec Edge et un faux serveur. Non vérifié : lecteurs d'écran, double-clic et Maj+double-clic, moteur IE, crochet clavier réel (`wxEVT_CHAR_HOOK` simulé : les touches postées par `PostMessage` ne le déclenchent pas).
+   - Compilé en debug seulement (`NGPadd.exe`) ; `NGPad.exe` ne contient pas encore la liste.
+   - Pour refaire un tel test hors dépôt : un objet de test en plus, lié avec ceux d'`objd/` (sans `AgentEditor.o` ni `AgentWebViewTest.o`, restes d'anciennes sources), dans une copie du dossier de l'application. Les compilations debug exigent un `testplugin.lua`, même vide, sinon une erreur bloque le démarrage. `wxModalDialogHook` répond aux boîtes de message. Changer `APPDATA` n'a pas d'effet sur le répertoire utilisateur.
+   - Modifier `App.hpp` recompile presque tout (7 minutes avec `-j4`).
+6b. Modèles et raisonnement (décidé le 2026-12-30, pas commencé) : section « Modèles et raisonnement ». À faire dans une nouvelle conversation, **seulement quand l'utilisateur aura testé la liste des conversations** (étape 6).
 7. Documentation (`doc/agents.md`), traductions, `z.bat`.
 8. Ensuite, séparément : streaming, puis images jointes (point 4) avec le bouton « Joindre ».
 
+### Modèles et raisonnement (étape 6b)
+Demandé par l'utilisateur le 2026-12-30. Vérifié le même jour dans la réponse de `https://openrouter.ai/api/v1/models` (491 modèles).
+- **Cache** : 24 heures (décidé), durée configurable dans `defaults` ou par agent, par exemple `modelCacheHours` **(nom proposé)** ; 0 = pas de cache.
+  - Aujourd'hui, `modelListCache` (par URL, partagé entre les fenêtres) est seulement en mémoire et n'expire jamais. Pour que 24 heures aient un sens, l'enregistrer sur le disque avec sa date, dans `GetUserLocalDataDir()` **(proposé)**. N'y mettre que la liste, jamais les en-têtes (clés API).
+  - La clé est l'URL seule : deux agents avec la même URL partagent la liste, chacun lui appliquant sa propre durée.
+  - Réactualisation manuelle, à confirmer **(proposé)** : bouton « Actualiser » dans la boîte de Ctrl+M, qui recharge la liste en gardant la sélection et annonce le nombre de modèles ; et commande `/refresh` (pas `/model refresh`, qui serait pris pour un nom de modèle). `ListModels` a déjà `forceRefresh`. En cas d'échec, garder l'ancienne liste.
+- **Tri** alphabétique sans tenir compte de la casse, dans Ctrl+M et `/model`.
+- **Filtre** : `architecture.input_modalities` et `output_modalities` doivent contenir `text`. Champs absents (serveur local, OpenAI) : modèle gardé. OpenRouter ne renvoie déjà que des modèles texte avec cette adresse : le filtre n'y masque rien aujourd'hui. Le modèle en cours reste toujours affiché, et `/model nom` doit accepter un modèle masqué.
+- **Bouton du modèle** : son libellé contient le modèle en cours, il ouvre la même boîte que Ctrl+M. Doubler les `&` du nom.
+- **Bouton de l'effort**, séparé (décidé) : son libellé contient l'effort en cours ; **grisé si le modèle en cours ne le permet pas** (décidé). À mettre à jour à chaque changement de modèle ou de conversation, sans griser un bouton qui a le focus (même précaution que `UpdateButtons`).
+  - Choix : « Par défaut », puis les niveaux annoncés par le modèle. OpenRouter donne `reasoning.supported_efforts`, `default_effort` et `mandatory` ; 381 modèles ont `reasoning`, dont 103 sans liste d'efforts. Le niveau `max` y est courant et manque dans `AGENT_EFFORT_LEVELS`.
+  - **Envoi automatique dès qu'un autre choix que « Par défaut » est sélectionné** (décidé) ; « Par défaut » n'envoie rien. Format d'OpenRouter : `reasoning: {"effort": ...}`, fusionné avec un éventuel objet `reasoning` d'`extraBody`. Si `extraBody` contient `${effort}`, garder le mécanisme actuel et ne rien ajouter **(proposé)**. Aujourd'hui, sans `${effort}`, l'effort n'est jamais envoyé.
+  - Nouveau modèle qui n'a pas le niveau choisi : revenir à « Par défaut » et l'annoncer **(proposé)**.
+  - Les capacités doivent être connues dès l'ouverture de la fenêtre : si le cache est vide ou périmé, demander la liste en arrière-plan. `ListModels` passe par `StartRequest`, qui met la session en `busy` et bloquerait l'envoi d'un message : il faut une requête indépendante.
+- **Raisonnement affiché** : **un seul bloc par réponse** (décidé), `<details>` fermé, avant la réponse, qui réunit le raisonnement de toutes les étapes de l'échange. **Exclu de « Copier ce message » et de l'export Markdown** (décidé), et de l'export texte par cohérence. Sources : `reasoning`, `reasoning_content`, sinon les textes de `reasoning_details` (parfois chiffrés ou résumés) ; pas de bloc s'il n'y a pas de texte. Nouvelle clé facultative de l'entrée `answer` du journal. IE ne connaît pas `<details>` : bouton avec `aria-expanded` pour ce moteur.
+
+À décider avec l'utilisateur au début de l'étape :
+- la réactualisation manuelle proposée ci-dessus (bouton « Actualiser » et `/refresh`) ;
+- serveur qui n'annonce rien sur le raisonnement (serveur local, OpenAI) : bouton grisé, sauf si `extraBody` contient `${effort}` **(proposé)** ;
+- modèle avec `reasoning` mais sans liste d'efforts : proposer `low`, `medium`, `high` si `supported_parameters` contient `reasoning_effort`, sinon griser **(proposé)** ;
+- `/effort default` revient aujourd'hui au niveau de la configuration, alors que « Par défaut » n'envoie rien : à harmoniser.
+
 ### À décider
-- Raccourci pour masquer la liste.
 - Faut-il ignorer `conversations/` dans le `.gitignore` de ce dépôt ? Il n'y est pas aujourd'hui.
 
 ## Architecture
@@ -517,7 +551,7 @@ Chacune compile et se teste seule :
 - `AgentSession` : historique (JSON), modèle courant, envoi des requêtes, boucle d'outils et annulation. Appartient au dialogue.
 - `AgentTools` (étape 3) : registre nom + schéma JSON + handler, avec un contexte (racines, callback de confirmation). **Registre dynamique, pas une liste figée** : beaucoup plus tard, l'utilisateur pourra ajouter ses propres outils en Lua ; les outils intégrés s'enregistrent par le même mécanisme. Un handler renvoie un résultat {erreur oui/non, texte} indépendant du format d'API.
 - Conventions des outils : noms et paramètres en anglais, snake_case, de la forme verbe_nom (`read_file`, `list_files`, `search_files`...), mêmes noms de paramètres d'un outil à l'autre (`path` partout). Descriptions et prompt système en anglais ; consigne explicite de répondre dans la langue de l'utilisateur (éventuellement ajouter la langue de l'interface au prompt système).
-- Le modèle d'embedding listé par `/models` reste visible (pas de filtrage par nom).
+- Le modèle d'embedding listé par `/models` reste visible (pas de filtrage par nom ; à l'étape 6b, filtrage seulement d'après les modalités annoncées par le serveur).
 - Interface (`AgentDialog`, `AgentWebView`) séparée de la logique.
 
 ## Étapes

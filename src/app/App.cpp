@@ -439,7 +439,7 @@ if (dlg && !dlg->IsBeingDeleted() && !dlg->GetFilePath().empty() && fn.SameAs(wx
 return nullptr;
 }
 
-void App::OpenAgentConversation (const wxString& path, AgentDialog* current, const wxString& workspace) {
+void App::OpenAgentConversation (const wxString& path, AgentDialog* current, const wxString& workspace, bool newWindow) {
 wxWindow* parent = current? static_cast<wxWindow*>(current) : GetTopWindow();
 // Already open: two windows saving in the same file would overwrite each other
 if (auto dlg = FindAgentByFile(path)) {
@@ -478,7 +478,7 @@ if (selection<0) return;
 }
 auto& config = configs[selection];
 AgentDialog* dlg = nullptr;
-if (current && current->GetRoot().IsSameAs(root, false) && current->GetSession()->GetConfig().name==config.name) dlg = current;
+if (current && !newWindow && current->GetRoot().IsSameAs(root, false) && current->GetSession()->GetConfig().name==config.name) dlg = current;
 else dlg = CreateAgent(config, root);
 if (!dlg) return;
 if (dlg->IsBusy()) {

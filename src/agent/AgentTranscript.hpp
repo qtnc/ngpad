@@ -2,6 +2,7 @@
 #define _____AGENT_TRANSCRIPT_HPP
 #include "../common/wxUtils.hpp"
 #include "nlohmann/json.hpp"
+#include <wx/datetime.h>
 #include<vector>
 
 // Display journal of a conversation: what is shown in the window, saved with the conversation to show it identically when it is opened again.
@@ -21,6 +22,13 @@ static constexpr size_t NONE = static_cast<size_t>(-1);
 
 // Title of an entry, with its date if known (agent_date_format in config.ini); empty for outputs of commands and tool calls, which belong to the prompt before them
 static wxString GetTitle (const nlohmann::json& entry);
+// Time of an entry, or of the metadata of a conversation, from and to its saved form; invalid date if it can't be read
+static wxDateTime ParseTime (const std::string& time);
+static std::string TimeToString (const wxDateTime& date);
+// With agent_date_format of config.ini; when it is empty, no date is shown unless always is true
+static wxString FormatDate (const wxDateTime& date, bool always = false);
+// Date of the last message sent or received, commands excluded; invalid if unknown
+static wxDateTime GetLastMessageTime (const nlohmann::json& entries);
 const nlohmann::json& GetEntries () const { return entries; }
 // Everything as Markdown, as written by the model, or as text, for an export
 wxString ToText (bool markdown) const;

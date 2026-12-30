@@ -92,7 +92,7 @@ class AgentDialog* FindAgentByFile (const wxString& path);
 class AgentDialog* CreateAgent (const struct AgentConfig& config, const wxString& root);
 // Open a saved conversation: in current if it has the same agent and root, otherwise in a new window on the root of the conversation
 // workspace: root of the current workspace when there is no current window, used for old conversations (see GetConversationRoot)
-void OpenAgentConversation (const wxString& path, class AgentDialog* current = nullptr, const wxString& workspace = wxEmptyString);
+void OpenAgentConversation (const wxString& path, class AgentDialog* current = nullptr, const wxString& workspace = wxEmptyString, bool newWindow = false);
 AbstractDocument* CreateLuaConsole ();
 void ShowOrCreateLuaConsole ();
 void ShowFileTree ();

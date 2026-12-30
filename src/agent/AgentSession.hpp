@@ -39,7 +39,7 @@ bool toolsRunning = false; // Tool calls are being executed in their thread
 std::shared_ptr<bool> alive;
 std::shared_ptr<std::atomic<bool>> cancelled; // Cancellation of the current exchange, shared with the tool thread
 std::shared_ptr<LuaEnvironment> luaEnv;
-std::shared_ptr<SessionGrants> grants; // Kept until the agent is closed, even by Clear
+std::shared_ptr<SessionGrants> grants; // Kept by Clear, forgotten by Restore
 ResponseCallback pendingCallback;
 ToolCallCallback pendingToolCallback;
 ToolContext::ConfirmCallback confirmCallback;
@@ -79,7 +79,7 @@ void Clear ();
 nlohmann::json GetMessages (bool completedOnly = true) const;
 // System prompt of the conversation: computed from the configuration, the variables and the context files at the first call, then kept until Clear
 const std::string& GetSystemPrompt ();
-// Replace the conversation by a saved one. Lua globals and session grants aren't restored.
+// Replace the conversation by a saved one. Lua globals and session grants of the previous one are forgotten.
 // systemPrompt: the one saved with the conversation, reused as is; null to compute it again at the next request
 bool Restore (const nlohmann::json& messages, const TokenUsage& total, const nlohmann::json& systemPrompt = nullptr);
 bool UndoLastExchange (wxString* prompt = nullptr);

@@ -84,9 +84,14 @@ return ShowConfirmDialog(this, U(session->GetConfig().name), request);
 });
 
 auto sizer = new wxBoxSizer(wxVERTICAL);
-view = std::make_unique<AgentWebView>(this, this);
-// The list of conversations will be on the left of the page
+// The order of creation is the order of Tab: list, page, prompt, buttons
 auto top = new wxBoxSizer(wxHORIZONTAL);
+auto left = new wxBoxSizer(wxVERTICAL);
+left->Add(new wxStaticText(this, wxID_ANY, MSG("AgentListLabel")), 0, wxLEFT | wxRIGHT | wxTOP, 5);
+list = new AgentConversationList(this, this);
+left->Add(list, 1, wxALL | wxEXPAND, 5);
+top->Add(left, 0, wxEXPAND);
+view = std::make_unique<AgentWebView>(this, this);
 top->Add(view->GetWindow(), 1, wxEXPAND);
 sizer->Add(top, 1, wxEXPAND);
 sizer->Add(new wxStaticText(this, wxID_ANY, MSG("AgentPromptLabel")), 0, wxLEFT | wxRIGHT | wxTOP, 5);
@@ -99,7 +104,7 @@ menuButton = new wxButton(this, IDM_AGENT_MENU, MSG("AgentMenu"));
 for (auto btn: { sendButton, stopButton, menuButton }) row->Add(btn, 0, wxALL, 5);
 sizer->Add(row);
 SetSizer(sizer);
-SetSize(FromDIP(wxSize(800, 600)));
+SetSize(FromDIP(wxSize(1080, 600)));
 CentreOnScreen();
 
 InitShortcuts();
@@ -116,6 +121,11 @@ e.Skip();
 });
 Bind(wxEVT_IDLE, [this](wxIdleEvent& e){
 UpdateButtons();
+e.Skip();
+});
+// Other windows and programs also write conversations
+Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& e){
+if (e.GetActive()) CallAfter(&AgentDialog::UpdateList);
 e.Skip();
 });
 ClearAgent();
@@ -146,6 +156,7 @@ auto addMnemonic = [&](const wxString& label, int id){
 wxString rest;
 if (label.StartsWith("&", &rest) || !(rest = label.AfterFirst('&')).empty()) shortcuts.emplace_back(wxACCEL_ALT, wxToupper(rest[0]), id);
 };
+addMnemonic(MSG("AgentListLabel"), IDM_AGENT_FOCUS_LIST);
 addMnemonic(MSG("AgentPromptLabel"), IDM_AGENT_FOCUS_PROMPT);
 for (auto btn: { sendButton, stopButton, menuButton }) addMnemonic(btn->GetLabel(), btn->GetId());
 view->SetShortcuts(shortcuts);
@@ -198,7 +209,7 @@ prompt->SetInsertionPointEnd();
 
 void AgentDialog::SwitchPane (bool forward) {
 // Buttons come after the prompt
-wxWindow* panes[] = { view->GetWindow(), prompt };
+wxWindow* panes[] = { list, view->GetWindow(), prompt };
 int count = WXSIZEOF(panes), current = count;
 for (int i=0; i<count; i++) if (lastFocus==panes[i]) current = i;
 int next = forward? (current>=count? 0 : (current +1) %count) : (current +count -1) %count;
@@ -451,12 +462,17 @@ wxString rootRelative = GetRootRelative(path, GetRoot());
 if (!rootRelative.empty()) data["rootRelative"] = U(rootRelative);
 data["model"] = session->GetModel();
 data["effort"] = session->GetEffort();
+auto entries = transcript.GetCompletedEntries();
+// Order of the list of conversations: opening or renaming a conversation doesn't change it
+wxDateTime lastMessage = AgentTranscript::GetLastMessageTime(entries);
+if (!lastMessage.IsValid()) lastMessage = openedDate.IsValid()? openedDate : wxDateTime::Now();
+data["lastMessage"] = AgentTranscript::TimeToString(lastMessage);
 data["autoSaved"] = autoFile;
 // Computed at the first request of the conversation, and reused as is when the conversation is opened again
 data["systemPrompt"] = session->GetSystemPrompt();
 data["usage"] = ordered_json(session->GetTotalUsage().ToJson());
 data["messages"] = ordered_json(messages);
-data["transcript"] = ordered_json(transcript.GetCompletedEntries());
+data["transcript"] = ordered_json(entries);
 return data;
 }
 
@@ -484,7 +500,10 @@ filePath = MakeAutoConversationPath(GetConversationsDir(session->GetConfig(), Ge
 autoFile = true;
 }
 wxString error;
-if (WriteConversation(filePath, autoFile, error)) return;
+if (WriteConversation(filePath, autoFile, error)) {
+UpdateList();
+return;
+}
 // Shown only once, so that a directory which can't be written doesn't make the agent unusable
 println("Automatic save failed: {}", U(error));
 if (autoSaveErrorShown) return;
@@ -529,6 +548,7 @@ return;
 if (autoFile && !filePath.empty() && !wxFileName(filePath).SameAs(wxFileName(fullPath))) wxRemoveFile(filePath);
 filePath = fullPath;
 autoFile = false;
+UpdateList();
 wxGetApp().SayText(MSG("AgentSaved"));
 }
 
@@ -557,16 +577,20 @@ bool AgentDialog::LoadConversation (const nlohmann::json& data, const wxString& 
 if (!session || IsBusy()) return false;
 // The current conversation stays in its file
 AutoSave();
+ConversationInfo info;
+openedDate = ReadConversationInfo(path, info)? info.date : wxDateTime();
 if (!session->Restore(data["messages"], TokenUsage::FromJson(data.value("usage", nlohmann::json::object())), data.contains("systemPrompt")? data["systemPrompt"] : nlohmann::json())) return false;
 std::string model = data.contains("model") && data["model"].is_string()? data["model"].get<std::string>() : "";
-if (!model.empty()) session->SetModel(model);
-if (data.contains("effort") && data["effort"].is_string()) session->SetEffort(data["effort"].get<std::string>());
+// Never those of the previous conversation
+session->SetModel(model.empty()? session->GetConfig().model : model);
+session->SetEffort(data.contains("effort") && data["effort"].is_string()? data["effort"].get<std::string>() : session->GetConfig().effort);
 transcript.Restore(data.contains("transcript") && data["transcript"].is_array()? data["transcript"] : BuildTranscriptFromMessages(data["messages"]));
 view->ShowTranscript(transcript.GetEntries());
 SetCustomTitle(U(data.contains("title") && data["title"].is_string()? data["title"].get<std::string>() : ""));
 filePath = path;
 autoFile = data.value("autoSaved", false);
 autoSaveErrorShown = false;
+UpdateList();
 wxGetApp().SayText(MSG("AgentConversationOpened"));
 return true;
 }
@@ -579,20 +603,74 @@ void AgentDialog::CloseAgent () {
 Close();
 }
 
-void AgentDialog::ClearAgent () {
+void AgentDialog::ClearAgent (bool save) {
 // A new conversation, saved in a new file; the previous one stays in its file
-if (session) AutoSave();
+if (session && save) AutoSave();
 if (session) session->Clear();
 transcript.Clear();
 filePath.clear();
 autoFile = false;
 autoSaveErrorShown = false;
+openedDate = wxDateTime();
 view->Reset();
+UpdateList();
+}
+
+void AgentDialog::UpdateList () {
+if (session && !IsBeingDeleted()) list->Update(session->GetConfig(), GetRoot(), filePath);
+}
+
+void AgentDialog::OnListOpen (const wxString& path, bool newWindow) {
+// A conversation already open is shown in its window, even if this one is working
+if (!newWindow && IsBusy() && !wxGetApp().FindAgentByFile(path)) {
+wxBell();
+wxGetApp().SayText(MSG("AgentBusy"));
+return;
+}
+wxGetApp().OpenAgentConversation(path, this, wxEmptyString, newWindow);
+}
+
+void AgentDialog::OnListRename (const wxString& path, const wxString& title) {
+// An open conversation is renamed by its window, which would otherwise write the old title again
+if (auto dlg = wxGetApp().FindAgentByFile(path)) {
+dlg->SetCustomTitle(title);
+dlg->AutoSave();
+}
+else {
+wxString error;
+if (!RenameConversationFile(path, title, error)) wxMessageBox(error, MSG("Error"), wxICON_ERROR | wxOK, this);
+}
+UpdateList();
+}
+
+void AgentDialog::OnListDelete (const wxString& path) {
+auto canDelete = [&](){
+auto dlg = wxGetApp().FindAgentByFile(path);
+if (!dlg || (dlg==this && !IsBusy())) return true;
+wxMessageBox(MSG(dlg==this? "AgentBusy" : "AgentDeleteOpen"), MSG("AgentDeleteTitle"), wxICON_INFORMATION | wxOK, this);
+return false;
+};
+if (!canDelete()) return;
+if (wxYES!=wxMessageBox(U(format(GetTranslation("AgentDeleteConfirm"), U(list->GetName(path)))), MSG("AgentDeleteTitle"), wxYES_NO | wxICON_QUESTION, this)) return;
+// It may have been opened or used in the meantime
+if (!canDelete()) return;
+if (!wxMoveToTrash(path)) {
+wxMessageBox(MSG("AgentDeleteError"), MSG("Error"), wxICON_ERROR | wxOK, this);
+return;
+}
+if (wxGetApp().FindAgentByFile(path)==this) {
+SetCustomTitle(wxEmptyString);
+ClearAgent(false);
+}
+else UpdateList();
+wxGetApp().SayText(MSG("AgentDeleted"));
 }
 
 void AgentDialog::OnCharHook (wxKeyEvent& e) {
 int key = e.GetKeyCode(), mod = e.GetModifiers();
-if (prompt->HasFocus() && (key==WXK_RETURN || key==WXK_NUMPAD_ENTER) && mod==wxMOD_CONTROL) SendInput();
+if (list->HandleKey(key, mod)) return;
+if (list->IsEditing()) e.Skip();
+else if (prompt->HasFocus() && (key==WXK_RETURN || key==WXK_NUMPAD_ENTER) && mod==wxMOD_CONTROL) SendInput();
 // Escape alone does nothing, to avoid closing the conversation by accident
 else if (key!=WXK_ESCAPE || mod!=wxMOD_NONE) e.Skip();
 }
@@ -613,7 +691,7 @@ void AgentDialog::OnPageCopy (size_t entry) { CopyMessage(entry); }
 
 void AgentDialog::OnPageLeave (bool forward) {
 if (forward) prompt->SetFocus();
-else menuButton->SetFocus();
+else list->SetFocus();
 }
 
 void AgentDialog::OnPageMenu (size_t entry, const wxString& selection, const wxPoint& pos) {
@@ -671,6 +749,7 @@ case IDM_AGENT_MENU:
 menuButton->SetFocus();
 ShowMenu(menuButton, wxPoint(0, menuButton->GetClientSize().y), false);
 break;
+case IDM_AGENT_FOCUS_LIST: list->SetFocus(); break;
 case IDM_AGENT_FOCUS_PROMPT: prompt->SetFocus(); break;
 case IDM_AGENT_NEXT_PANE: SwitchPane(true); break;
 case IDM_AGENT_PREVIOUS_PANE: SwitchPane(false); break;

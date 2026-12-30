@@ -129,6 +129,8 @@ messages = saved;
 systemPromptFrozen = savedSystemPrompt.is_string();
 systemPrompt = systemPromptFrozen? savedSystemPrompt.get<std::string>() : std::string();
 luaEnv = std::make_shared<LuaEnvironment>();
+// What was allowed in a conversation isn't in another one
+grants = std::make_shared<SessionGrants>();
 totalUsage = total;
 usage = TokenUsage();
 return true;
