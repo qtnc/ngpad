@@ -67,9 +67,16 @@ AgentConfig::ExpandConversationVariables(config.extraBody, root);
 
 AgentSession::~AgentSession () {
 *alive = false;
-listing = nullptr;
 *cancelled = true;
-Cancel();
+DropRequest();
+}
+
+void AgentSession::DropRequest () {
+if (busy && connection) connection->Cancel();
+else if (busy) WebRequester::Get().Abort(request);
+busy = false;
+connection = nullptr;
+request = wxWebRequest();
 }
 
 void AgentSession::Clear () {
@@ -78,12 +85,11 @@ if (IsBusy()) {
 *alive = false;
 alive = std::make_shared<bool>(true);
 *cancelled = true;
-if (busy && request.IsOk()) request.Cancel();
-busy = false;
+DropRequest();
 toolsRunning = false;
 listing = nullptr;
-request = wxWebRequest();
 }
+stream = nullptr;
 messages = json::array();
 // A new conversation: the system prompt will be computed again, with the current date and context files
 systemPromptFrozen = false;
@@ -136,8 +142,9 @@ listing = nullptr;
 callback(nullptr, MSG("AgentRequestCancelled"));
 return true;
 }
-if (!busy || !request.IsOk()) return false;
-request.Cancel();
+if (!busy) return false;
+DropRequest();
+FailExchange(GetTranslation("AgentRequestCancelled"));
 return true;
 }
 
@@ -229,7 +236,13 @@ for (auto& m: messages) msgs.push_back(m);
 body["messages"] = msgs;
 if (config.temperature>=0) body["temperature"] = config.temperature;
 if (config.maxTokens>0) body["max_tokens"] = config.maxTokens;
-body["stream"] = false;
+body["stream"] = config.stream;
+if (config.stream) {
+// Otherwise, most servers don't count the tokens. null in extraBody: for a server which refuses this parameter.
+if (!body.contains("stream_options")) body["stream_options"] = { {"include_usage", true} };
+else if (body["stream_options"].is_null()) body.erase("stream_options");
+}
+else body.erase("stream_options");
 return body;
 }
 
@@ -285,23 +298,45 @@ return systemPrompt;
 
 bool AgentSession::SendChatRequest () {
 if (busy) return false;
-request = CreateAgentRequest(config, "chat/completions", BuildRequestBody().dump());
-if (!request.IsOk()) return false;
-busy = true;
+std::string body = BuildRequestBody().dump();
+auto response = std::make_shared<ChatStream>();
 std::weak_ptr<bool> weakAlive = alive;
-WebRequester::Get().Send(request, [this, weakAlive](const wxWebRequestEvent& e){
+auto onEnd = [this, weakAlive, response](const std::string& error){
 auto lock = weakAlive.lock();
 if (!lock || !*lock) return;
 busy = false;
 request = wxWebRequest();
+connection = nullptr;
+response->Finish();
+// More precise than the error of the connection
+OnChatResponse(*response, response->GetError().empty()? error : response->GetError());
+};
+if (config.stream) {
+connection = StartAgentStream(config, "chat/completions", body, [this, weakAlive, response](const std::string& data){
+auto lock = weakAlive.lock();
+if (!lock || !*lock) return;
+size_t before = response->GetContent().size();
+response->Append(data.data(), data.size());
+if (response->GetContent().size()!=before && pendingTextCallback) pendingTextCallback(response->GetContent(), false);
+}, onEnd);
+if (!connection) return false;
+}
+else {
+request = CreateAgentRequest(config, "chat/completions", body);
+if (!request.IsOk()) return false;
+WebRequester::Get().Send(request, [response, onEnd](const wxWebRequestEvent& e){
 std::string body, error;
 ReadAgentResponse(e, body, error);
-OnChatResponse(body, error);
+response->Append(body.data(), body.size());
+onEnd(error);
 });
+}
+busy = true;
+stream = response;
 return true;
 }
 
-bool AgentSession::Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback) {
+bool AgentSession::Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback, const TextCallback& textCallback) {
 if (IsBusy()) return false;
 cancelled = std::make_shared<std::atomic<bool>>(false);
 exchangeStart = messages.size();
@@ -310,6 +345,8 @@ usage = TokenUsage();
 reasoning.clear();
 pendingCallback = callback;
 pendingToolCallback = toolCallback;
+pendingTextCallback = textCallback;
+stream = nullptr;
 messages.push_back({ {"role", "user"}, {"content", U(prompt)} });
 bool started = SendChatRequest();
 if (!started) messages.erase(messages.begin() +exchangeStart, messages.end());
@@ -322,9 +359,10 @@ if (exchangeStart<messages.size()) messages.erase(messages.begin() +exchangeStar
 pendingCallback(false, U(error));
 }
 
-void AgentSession::OnChatResponse (const std::string& body, std::string error) {
+void AgentSession::OnChatResponse (const ChatStream& response, std::string error) {
+if (error.empty() && response.IsInterrupted()) error = GetTranslation("AgentAnswerInterrupted");
 if (error.empty()) try {
-json j = json::parse(body);
+json j = response.GetResponse();
 // Tokens are counted in the conversation total even if the exchange fails later
 json u = j.contains("usage")? j["usage"] : json();
 usage.Add(u);
@@ -332,12 +370,14 @@ totalUsage.Add(u);
 auto& message = j.at("choices").at(0).at("message");
 std::string step = ExtractReasoning(message);
 if (!step.empty()) reasoning += (reasoning.empty()? "" : "\n\n") + step;
+std::string content = message.contains("content") && message["content"].is_string()? message["content"].get<std::string>() : "";
 auto toolCalls = message.find("tool_calls");
 if (toolCalls!=message.end() && toolCalls->is_array() && !toolCalls->empty()) {
+stream = nullptr;
+if (!trim_copy(content).empty() && pendingTextCallback) pendingTextCallback(content, true);
 HandleToolCalls(message);
 return;
 }
-std::string content = message.contains("content") && message["content"].is_string()? message["content"].get<std::string>() : "";
 if (!content.empty()) {
 messages.push_back(MakeAssistantMessage(message));
 pendingCallback(true, U(content));

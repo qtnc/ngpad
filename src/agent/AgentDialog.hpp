@@ -5,6 +5,7 @@
 #include "AgentTranscript.hpp"
 #include "AgentWebView.hpp"
 #include "AgentConversationList.hpp"
+#include <wx/timer.h>
 #include<memory>
 #include<vector>
 
@@ -17,6 +18,8 @@ wxButton *sendButton = nullptr, *stopButton = nullptr, *modelButton = nullptr, *
 wxWindow* lastFocus = nullptr; // Control which has the focus, or will have it again when the window becomes active
 std::unique_ptr<struct AgentSession> session;
 AgentTranscript transcript;
+wxTimer partialTimer; // Runs between two updates of the answer being received
+bool answerStarted = false; // Announced once per exchange
 wxString defaultTitle, customTitle;
 wxString filePath; // File where the conversation is saved, empty if not saved yet
 bool autoFile = false; // filePath was created by the automatic save, in the conversations directory
@@ -29,6 +32,10 @@ void AddEntry (const std::string& kind, const wxString& text, const wxString& st
 nlohmann::ordered_json BuildConversationData (const wxString& path);
 bool WriteConversation (const wxString& path, bool automatic, wxString& error);
 bool ExportText (const wxString& path);
+
+// Answer being received
+void ShowPartialAnswer ();
+void OnText (const std::string& text, bool complete);
 
 void InitShortcuts ();
 void UpdateButtons ();

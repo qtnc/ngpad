@@ -45,6 +45,7 @@ c.systemPrompt = j.value("systemPrompt", "");
 c.temperature = j.value("temperature", -1.0);
 c.maxTokens = j.value("maxTokens", -1);
 c.timeout = j.value("timeout", 600);
+c.stream = j.value("stream", c.stream);
 c.shell = j.value("shell", DEFAULT_AGENT_SHELL);
 c.effort = j.value("effort", "");
 c.conversationsDir = j.value("conversationsDir", "");

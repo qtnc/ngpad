@@ -3,6 +3,8 @@
 #include "AgentConfig.hpp"
 #include "AgentTools.hpp"
 #include "AgentModels.hpp"
+#include "AgentStream.hpp"
+#include "../common/HttpStream.hpp"
 #include <wx/webrequest.h>
 #include<functional>
 #include<memory>
@@ -27,13 +29,17 @@ typedef std::function<void(bool success, const wxString& text)> ResponseCallback
 // list is null in case of error
 typedef AgentModels::Callback ModelListCallback;
 typedef std::function<void(const std::string& name, const nlohmann::json& args, const ToolResult& result)> ToolCallCallback;
+// Text written by the model before the end of the exchange. complete: false while it is being received, true for a text followed by tool calls.
+// The final answer is only given complete to the ResponseCallback.
+typedef std::function<void(const std::string& text, bool complete)> TextCallback;
 
 private:
 AgentConfig config;
 wxString root;
 std::string model, effort;
 nlohmann::json messages;
-wxWebRequest request;
+wxWebRequest request; // Without streaming
+std::shared_ptr<HttpStream> connection; // With streaming
 bool busy = false; // A chat request is pending
 bool toolsRunning = false; // Tool calls are being executed in their thread
 ModelListCallback listing; // The user is waiting for the list of models
@@ -44,6 +50,8 @@ std::shared_ptr<LuaEnvironment> luaEnv;
 std::shared_ptr<SessionGrants> grants; // Kept by Clear, forgotten by Restore
 ResponseCallback pendingCallback;
 ToolCallCallback pendingToolCallback;
+TextCallback pendingTextCallback;
+std::shared_ptr<ChatStream> stream; // Answer being received
 ToolContext::ConfirmCallback confirmCallback;
 size_t exchangeStart = 0;
 int toolIterations = 0;
@@ -55,7 +63,9 @@ bool systemPromptFrozen = false;
 std::string BuildSystemPrompt (bool hasTools);
 nlohmann::json BuildRequestBody ();
 bool SendChatRequest ();
-void OnChatResponse (const std::string& body, std::string error);
+void OnChatResponse (const ChatStream& response, std::string error);
+// Abandon the current chat request; nothing is called
+void DropRequest ();
 void HandleToolCalls (nlohmann::json message);
 void OnToolCallsDone (const nlohmann::json& calls, const std::vector<ToolResult>& results, bool stopped);
 void FailExchange (const std::string& error);
@@ -80,6 +90,8 @@ const TokenUsage& GetLastUsage () const { return usage; }
 // Text of the reasoning of the last exchange, empty if there is none
 const std::string& GetLastReasoning () const { return reasoning; }
 const TokenUsage& GetTotalUsage () const { return totalUsage; }
+// Beginning of the answer being received, or which was when the exchange failed; empty if there is none
+std::string GetPartialText () const { return stream? stream->GetContent() : std::string(); }
 void SetConfirmCallback (const ToolContext::ConfirmCallback& callback) { confirmCallback = callback; }
 
 void Clear ();
@@ -91,7 +103,7 @@ const std::string& GetSystemPrompt ();
 // systemPrompt: the one saved with the conversation, reused as is; null to compute it again at the next request
 bool Restore (const nlohmann::json& messages, const TokenUsage& total, const nlohmann::json& systemPrompt = nullptr);
 bool UndoLastExchange (wxString* prompt = nullptr);
-bool Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback = nullptr);
+bool Send (const wxString& prompt, const ResponseCallback& callback, const ToolCallCallback& toolCallback = nullptr, const TextCallback& textCallback = nullptr);
 // The callback is called at once if the list is in the cache. Otherwise the session is busy until the answer of the server.
 void ListModels (const ModelListCallback& callback, bool forceRefresh = false);
 // Get the list in background if it isn't in the cache, to know what the models can do. The session isn't busy meanwhile.

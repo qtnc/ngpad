@@ -3,11 +3,15 @@
 #include "AgentConversation.hpp"
 #include "../app/App.hpp"
 #include "../common/println.hpp"
+#include "../common/stringUtils.hpp"
 #include "../common/SingleChoiceDialog.hpp"
 #include <wx/filedlg.h>
 #include <wx/file.h>
 #include <wx/filename.h>
 #include<algorithm>
+
+// Minimum time between two updates of an answer being received, in milliseconds: a screen reader has to read the page again each time
+#define PARTIAL_ANSWER_INTERVAL 1000
 
 // Confirmation of a tool call. A long text to check (command, Lua script, list of replacements...) is shown in a read-only field
 // which has the focus, so that it can be read first. For a command or a path, the value allowed by "for the session" or "always" can be edited.
@@ -122,6 +126,8 @@ Bind(wxEVT_CHILD_FOCUS, [this](wxChildFocusEvent& e){
 if (e.GetWindow() && e.GetWindow()!=this) lastFocus = e.GetWindow();
 e.Skip();
 });
+partialTimer.SetOwner(this);
+Bind(wxEVT_TIMER, [this](wxTimerEvent& e){ ShowPartialAnswer(); }, partialTimer.GetId());
 Bind(wxEVT_IDLE, [this](wxIdleEvent& e){
 UpdateButtons();
 e.Skip();
@@ -308,28 +314,51 @@ else SendPrompt(prompt);
 UpdateButtons();
 }
 
+void AgentDialog::ShowPartialAnswer () {
+if (IsBusy()) view->ShowPartialAnswer(session->GetPartialText());
+}
+
+void AgentDialog::OnText (const std::string& text, bool complete) {
+if (complete) {
+partialTimer.Stop();
+AddEntry("step", U(text));
+return;
+}
+if (partialTimer.IsRunning() || trim_copy(text).empty()) return;
+view->ShowPartialAnswer(text);
+partialTimer.StartOnce(PARTIAL_ANSWER_INTERVAL);
+if (answerStarted) return;
+answerStarted = true;
+wxGetApp().SayText(U(format(GetTranslation("AgentAnswerStarted"), session->GetConfig().name)));
+}
+
 void AgentDialog::SendPrompt (const wxString& prompt) {
 auto& app = wxGetApp();
 wxString name = U(session->GetConfig().name);
 transcript.BeginExchange();
+answerStarted = false;
 auto onToolCall = [this](const std::string& toolName, const nlohmann::json& args, const ToolResult& result){
 AddEntry("tool", FormatToolCall(toolName, args, result));
 wxGetApp().SayText(U(format(GetTranslation("AgentToolCallSay"), toolName)));
 };
 bool sent = session->Send(prompt, [this, name, prompt](bool success, const wxString& text){
 auto& app = wxGetApp();
+partialTimer.Stop();
 transcript.EndExchange(success);
 if (success) {
 AddEntry("answer", text, FormatTokenUsage(session->GetLastUsage()), session->GetLastReasoning());
 app.SayText(U(format(GetTranslation("AgentAnswerReceived"), U(name))));
 }
 else {
+// What was received stays readable, but the model won't know it
+std::string partial = session->GetPartialText();
+if (!trim_copy(partial).empty()) AddEntry("partial", U(partial));
 AddEntry("error", text);
 RestorePrompt(prompt);
 app.SayText(name + ": " + text);
 }
 AutoSave();
-}, onToolCall);
+}, onToolCall, [this](const std::string& text, bool complete){ OnText(text, complete); });
 if (sent) app.SayText(MSG("AgentThinking"));
 else {
 transcript.EndExchange(false);
@@ -639,14 +668,14 @@ wxGetApp().OpenAgentConversation(fd.GetPath(), this);
 }
 
 static nlohmann::json BuildTranscriptFromMessages (const nlohmann::json& messages) {
-// For a file without journal, for example written by hand: only messages and answers
+// For a file without journal, for example written by hand: only messages and texts of the model
 nlohmann::json t = nlohmann::json::array();
 for (auto& m: messages) {
 std::string role = m.value("role", "");
 std::string content = m.contains("content") && m["content"].is_string()? m["content"].get<std::string>() : "";
 bool hasToolCalls = m.contains("tool_calls") && m["tool_calls"].is_array() && !m["tool_calls"].empty();
 if (role=="user") t.push_back({ {"kind", "prompt"}, {"text", content} });
-else if (role=="assistant" && !hasToolCalls && !content.empty()) t.push_back({ {"kind", "answer"}, {"text", content} });
+else if (role=="assistant" && !content.empty()) t.push_back({ {"kind", hasToolCalls? "step" : "answer"}, {"text", content} });
 }
 return t;
 }
@@ -685,6 +714,7 @@ void AgentDialog::ClearAgent (bool save) {
 // A new conversation, saved in a new file; the previous one stays in its file
 if (session && save) AutoSave();
 if (session) session->Clear();
+partialTimer.Stop();
 transcript.Clear();
 filePath.clear();
 autoFile = false;

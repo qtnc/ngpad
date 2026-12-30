@@ -9,7 +9,11 @@
 using json = nlohmann::json;
 
 static bool IsKnownKind (const std::string& kind) {
-return kind=="prompt" || kind=="answer" || kind=="error" || kind=="info" || kind=="tool";
+return kind=="prompt" || AgentTranscript::IsWrittenByModel(kind) || kind=="error" || kind=="info" || kind=="tool";
+}
+
+bool AgentTranscript::IsWrittenByModel (const std::string& kind) {
+return kind=="answer" || kind=="step" || kind=="partial";
 }
 
 wxDateTime AgentTranscript::ParseTime (const std::string& time) {
@@ -44,7 +48,8 @@ wxString AgentTranscript::GetTitle (const json& entry) {
 std::string kind = entry.value("kind", "");
 wxString title, time;
 if (kind=="prompt") title = MSG("AgentPromptTitle");
-else if (kind=="answer") title = MSG("AgentAnswerTitle");
+else if (kind=="answer" || kind=="step") title = MSG("AgentAnswerTitle");
+else if (kind=="partial") title = MSG("AgentPartialTitle");
 else if (kind=="error") title = MSG("AgentErrorTitle");
 else return wxEmptyString;
 if (entry.contains("time") && entry["time"].is_string()) time = FormatDate(ParseTime(entry["time"].get<std::string>()));

@@ -30,6 +30,10 @@ if (err.is_object() && err.contains("message") && err["message"].is_string()) re
 return body.substr(0, 500);
 }
 
+static std::string MakeStatusError (int status, const std::string& text, const std::string& body) {
+return format("HTTP {} {}: {}", status, text, ExtractErrorMessage(body));
+}
+
 wxWebRequest CreateAgentRequest (const AgentConfig& config, const std::string& path, const std::string& body) {
 auto& requester = WebRequester::Get();
 wxWebRequest request = requester.Create(U(config.url + path), body.empty()? "GET" : "POST");
@@ -49,15 +53,35 @@ case wxWebRequest::State_Cancelled:
 error = GetTranslation("AgentRequestCancelled");
 break;
 case wxWebRequest::State_Failed:
+case wxWebRequest::State_Unauthorized:
 error = U(e.GetErrorDescription());
 if (response.IsOk() && response.GetStatus()>0) {
-error = format("HTTP {} {}: {}", response.GetStatus(), U(response.GetStatusText()), ExtractErrorMessage(ReadAll(response.GetStream())));
+error = MakeStatusError(response.GetStatus(), U(response.GetStatusText()), ReadAll(response.GetStream()));
 }
 break;
 case wxWebRequest::State_Completed: {
 body = ReadAll(response.GetStream());
 int status = response.GetStatus();
-if (status<200 || status>=300) error = format("HTTP {} {}: {}", status, U(response.GetStatusText()), ExtractErrorMessage(body));
+if (status<200 || status>=300) error = MakeStatusError(status, U(response.GetStatusText()), body);
 }break;
 default: break;
 }}
+
+std::shared_ptr<HttpStream> StartAgentStream (const AgentConfig& config, const std::string& path, const std::string& body, const HttpStream::DataCallback& onData, const std::function<void(const std::string& error)>& onEnd) {
+HttpStreamRequest request;
+request.url = config.url + path;
+request.body = body;
+request.headers.emplace_back("Content-Type", "application/json");
+for (auto& [key, value]: config.headers.items()) if (value.is_string()) request.headers.emplace_back(key, value.get<std::string>());
+request.timeout = config.timeout * 1000;
+// The beginning of the response, which tells what the error is
+auto start = std::make_shared<std::string>();
+return HttpStream::Start(request, [start, onData](const std::string& data){
+if (start->size()<65536) *start += data;
+onData(data);
+}, [start, onEnd](const HttpStreamResult& result){
+if (!result.error.empty()) onEnd(result.error);
+else if (result.status<200 || result.status>=300) onEnd(MakeStatusError(result.status, result.statusText, *start));
+else onEnd("");
+});
+}

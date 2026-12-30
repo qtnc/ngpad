@@ -33,6 +33,7 @@ nlohmann::json headers, extraBody;
 double temperature = -1;
 int maxTokens = -1;
 int timeout = 600;
+bool stream = true; // Show the answers while they are being written
 int maxToolIterations = 15;
 double modelCacheHours = 24; // How long the list of models is kept; 0 = always asked again
 // "tools" key: value given to each listed tool, and to the other tools ("*"). Without "*", tools not listed are absent.

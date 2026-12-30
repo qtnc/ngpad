@@ -28,7 +28,7 @@ The window contains, from top to bottom and in the order of Tab:
 - the buttons Send, Stop, Model, Effort and Menu.
 
 When the window opens, the focus is in the message field. Write your message and press Ctrl+Enter, or the Send button; Enter alone inserts a new line.
-While the agent is working, you can prepare your next message, but not send it. The beginning and the end of the work are announced by your screen reader, even if you are in another window. If the request fails or is cancelled, your message comes back to the field, unless you have started to write another one.
+While the agent is working, you can prepare your next message, but not send it. The beginning of the work, the beginning of the answer and its end are announced by your screen reader, even if you are in another window. If the request fails or is cancelled, your message comes back to the field, unless you have started to write another one.
 
 Shortcut | Action
 -----|-----
@@ -50,12 +50,16 @@ Escape does nothing in the conversation window, to avoid closing it by accident.
 
 Read the conversation with the usual commands of your screen reader for web pages. Each of your messages, each answer and each error begins with a level 1 heading, with its date and time: press H or 1 to go from one to the next, and Shift with the same key to go back. The headings written by the model are at lower levels. The format of the date is given by `agent_date_format` in config.ini (see below).
 
-Answers are displayed once complete. They are written by the model in Markdown, and shown with their headings, lists, tables, links and code blocks; HTML tags are shown as text. Each tool call made by the agent is shown on a single line, with its name, its parameters, and the first line of its result.
+Answers appear while the model is writing them: you can start to read without waiting for the end, and what you have already read doesn't move. The page is updated about once per second. To only show answers once complete, set `stream` to `false` in the configuration of the agent.
+
+Answers are written by the model in Markdown, and shown with their headings, lists, tables, links and code blocks; HTML tags are shown as text. Each tool call made by the agent is shown on a single line, with its name, its parameters, and the first line of its result. When the model writes something before calling tools, this text is shown before them, as an answer.
+
+If you cancel the request, or if it fails in the middle of an answer, the part already received stays in the conversation, under a heading telling that the answer is incomplete, followed by the error. You can read and copy it, but the model won't know it in the next messages.
 
 - Press Enter on a link to open it in your web browser. A link which isn't a complete address, for example a file name, can't be opened: you only hear a beep.
 - The Copy this message button, at the end of each answer, copies the answer in Markdown, as written by the model. The menu can also copy the last answer or, when it is opened with a right click, the message under the mouse.
 
-When the server gives the reasoning of the model, it is shown before the answer, in a single block for all the steps of the exchange. The block is closed at first: press Enter on its title to open it. The reasoning is neither copied with the message nor exported.
+When the server gives the reasoning of the model, it is shown once the answer is complete, before its text, in a single block for all the steps of the exchange. The block is closed at first: press Enter on its title to open it. The reasoning is neither copied with the message nor exported.
 
 When the server reports it, the number of tokens used is shown after the answer: input tokens (and, if the server indicates it, how many of them were read from the prompt cache) and output tokens. When the agent has called tools, an answer requires several requests: the counts are then summed over all of them. Since the whole conversation is sent again with each request, input tokens grow with the length of the conversation. The `/tokens` command shows the totals since the beginning of the conversation, including requests of exchanges which failed, were cancelled or removed with `/undo`; `/clear` resets them.
 
@@ -313,7 +317,8 @@ headers | object | | Additional HTTP headers sent with each request, typically f
 systemPrompt | string | | Instructions given to the model at the beginning of the conversation
 temperature | number | | Sampling temperature. When not specified, the default of the server is used
 maxTokens | integer | | Maximum number of tokens of an answer. When not specified, the default of the server is used
-timeout | integer | 600 | Maximum time to wait for an answer, in seconds. Local models can be very slow
+timeout | integer | 600 | Maximum time to wait for an answer, in seconds. Local models can be very slow. With `stream`, it is the maximum time without receiving anything
+stream | boolean | true | Show the answers while the model is writing them. With `false`, they are shown once complete (see Streaming below)
 tools | array or object | all tools | Tools the agent can use, and their permissions (see below)
 allowedCommands | array | | Commands `run_command` can run without confirmation (see below)
 readablePaths | array | | Files and directories outside of the workspace the agent can read without asking (see below)
@@ -395,6 +400,12 @@ Many servers, such as local servers or the OpenAI API, tell nothing about their 
 When `${effort}` is used, the level is only sent there. When no level is chosen, a value which is only `${effort}` is removed with its key.
 
 The reasoning of the model is kept in the conversation and sent back to the server with the next requests, as some models require.
+
+### Streaming
+
+With `stream`, the server sends the answer piece by piece. If a server ignores this parameter and sends the answer at once, it works too. If a server gives errors or strange answers, try `"stream": false`.
+
+To know the number of tokens, the parameter `"stream_options": { "include_usage": true }` is added to the request. If your server refuses it, remove it with `"extraBody": { "stream_options": null }`; the number of tokens may then be unknown.
 
 ### Limits
 

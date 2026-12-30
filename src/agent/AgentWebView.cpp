@@ -33,7 +33,7 @@ button { -ms-user-select: none; user-select: none; }
 <body><div id="messages"></div>
 <script>
 (function () {
-var messages = document.getElementById('messages'), shortcuts = [], outbox = [];
+var messages = document.getElementById('messages'), shortcuts = [], outbox = [], live = null;
 function post (message) {
 if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(JSON.stringify(message));
 else {
@@ -78,34 +78,79 @@ return null;
 function closestLink (forward) {
 return closest(Array.prototype.filter.call(messages.querySelectorAll('a[href], button, summary'), function (node) { return !isHidden(node); }), forward);
 }
+function isAtEnd () {
+var root = document.documentElement;
+return root.scrollHeight - root.scrollTop - root.clientHeight < 50;
+}
+function createEntry (html) {
+var div = document.createElement('div');
+div.className = 'entry';
+div.innerHTML = html;
+return div;
+}
+// Make the content of target the same as the one of source. What doesn't change isn't touched, and a text which becomes longer
+// is only completed, so that the reading position and the selection are kept.
+function sync (target, source) {
+var old = target.firstChild, node = source.firstChild;
+while (node) {
+var next = node.nextSibling, oldNext = old && old.nextSibling;
+if (!old) target.appendChild(node);
+else if (old.nodeType==3 && node.nodeType==3) {
+if (node.data.length>old.data.length && node.data.substring(0, old.data.length)==old.data) old.appendData(node.data.substring(old.data.length));
+else if (old.data!=node.data) old.data = node.data;
+}
+else if (old.nodeType==1 && node.nodeType==1 && old.cloneNode(false).outerHTML==node.cloneNode(false).outerHTML) sync(old, node);
+else target.replaceChild(node, old);
+old = oldNext;
+node = next;
+}
+while (old) {
+var following = old.nextSibling;
+target.removeChild(old);
+old = following;
+}}
 function scrollToEnd () { window.scrollTo(0, document.documentElement.scrollHeight); }
 
 window.ngpad = {
 setShortcuts: function (list) { shortcuts = list; },
 add: function (kind, html) {
-var root = document.documentElement, atEnd = root.scrollHeight - root.scrollTop - root.clientHeight < 50;
-var div = document.createElement('div');
-div.className = 'entry';
-div.innerHTML = html;
+if (live && (kind=='answer' || kind=='step' || kind=='partial')) {
+sync(live, createEntry(html));
+live = null;
+return;
+}
+if (live) messages.removeChild(live);
+live = null;
+var atEnd = isAtEnd(), div = createEntry(html);
 messages.appendChild(div);
 if (kind!='prompt' && !atEnd) return;
 if (kind=='answer') div.scrollIntoView(true);
 else scrollToEnd();
 },
+// Answer being received
+update: function (html) {
+var div = createEntry(html);
+if (live) {
+sync(live, div);
+return;
+}
+var atEnd = isAtEnd();
+live = div;
+messages.appendChild(div);
+// Its beginning stays visible while the rest is added below
+if (atEnd) div.scrollIntoView(true);
+},
 replaceAll: function (list) {
 var fragment = document.createDocumentFragment();
-for (var i=0; i<list.length; i++) {
-var div = document.createElement('div');
-div.className = 'entry';
-div.innerHTML = list[i];
-fragment.appendChild(div);
-}
+for (var i=0; i<list.length; i++) fragment.appendChild(createEntry(list[i]));
 messages.textContent = '';
+live = null;
 messages.appendChild(fragment);
 scrollToEnd();
 },
 truncate: function (index) {
 while (messages.children.length>index) messages.removeChild(messages.lastChild);
+live = null;
 },
 selectAll: function () { window.getSelection().selectAllChildren(messages); },
 tab: function (forward) {
@@ -188,19 +233,20 @@ if (edge) return "<details><summary>" + title + "</summary>\n" + html + "</detai
 return "<p><button class=\"toggle\" aria-expanded=\"false\">" + title + "</button></p>\n<div hidden>" + html + "</div>\n";
 }
 
-static std::string ToHtml (const json& entry, bool edge) {
+static std::string ToHtml (const json& entry, bool edge, bool copyButton = true) {
 std::string kind = entry.value("kind", ""), text = entry.value("text", ""), stats = entry.value("stats", "");
 std::string html;
 wxString title = AgentTranscript::GetTitle(entry);
 if (!title.empty()) html += "<h1>" + EscapeHtml(U(title)) + "</h1>\n";
-if (kind=="answer") {
+if (AgentTranscript::IsWrittenByModel(kind)) {
+// The three parts are always there, so that an answer being received can be completed without replacing the text already read
 std::string reasoning = entry.value("reasoning", "");
-if (!reasoning.empty()) html += ReasoningToHtml(reasoning, edge);
-html += MarkdownToHtml(text);
-}
-else html += "<div class=\"" + std::string(kind=="tool"? "text tool" : "text") + "\">" + EscapeHtml(trim_copy(text)) + "</div>\n";
+html += "<div>" + (reasoning.empty()? "" : ReasoningToHtml(reasoning, edge)) + "</div>\n<div>" + MarkdownToHtml(text) + "</div>\n<div>";
 if (!stats.empty()) html += "<p class=\"stats\">" + EscapeHtml(stats) + "</p>\n";
-if (kind=="answer") html += "<p><button>" + EscapeHtml(GetTranslation("AgentCopyButton")) + "</button></p>\n";
+if (copyButton && kind!="step") html += "<p><button>" + EscapeHtml(GetTranslation("AgentCopyButton")) + "</button></p>\n";
+return html + "</div>\n";
+}
+html += "<div class=\"" + std::string(kind=="tool"? "text tool" : "text") + "\">" + EscapeHtml(trim_copy(text)) + "</div>\n";
 return html;
 }
 
@@ -380,6 +426,10 @@ Run("ngpad.setShortcuts(" + ToScript(list) + ");");
 
 void AgentWebView::ShowEntry (const json& entry) {
 Run("ngpad.add(" + ToScript(entry.value("kind", "")) + ", " + ToScript(ToHtml(entry, edge)) + ");");
+}
+
+void AgentWebView::ShowPartialAnswer (const std::string& text) {
+Run("ngpad.update(" + ToScript(ToHtml({ {"kind", "answer"}, {"text", text} }, edge, false)) + ");");
 }
 
 void AgentWebView::ShowTranscript (const json& entries) {

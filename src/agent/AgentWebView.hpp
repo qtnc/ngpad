@@ -53,6 +53,9 @@ wxWindow* GetWindow () const;
 void SetShortcuts (const std::vector<wxAcceleratorEntry>& shortcuts);
 // Entries of the journal must be shown in order, each one once
 void ShowEntry (const nlohmann::json& entry);
+// Show the beginning of an answer being received, after the last entry, or complete it. Only what changes is modified in the page.
+// It isn't an entry: the next one shown takes its place if it is written by the model, otherwise it is removed.
+void ShowPartialAnswer (const std::string& text);
 // Replace everything by the given entries
 void ShowTranscript (const nlohmann::json& entries);
 // Remove the entry of the given number and all the following ones

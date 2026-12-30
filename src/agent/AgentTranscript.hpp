@@ -6,8 +6,9 @@
 #include<vector>
 
 // Display journal of a conversation: what is shown in the window, saved with the conversation to show it identically when it is opened again.
-// Each entry is {"kind": "prompt"|"answer"|"error"|"info"|"tool", "text": ..., "stats": ..., "reasoning": ..., "time": ...}, and is designated by its number.
+// Each entry is {"kind": "prompt"|"step"|"answer"|"partial"|"error"|"info"|"tool", "text": ..., "stats": ..., "reasoning": ..., "time": ...}, and is designated by its number.
 // The time is in UTC, for example 2026-12-29T16:25:00Z. It is missing in old conversations.
+// step: text written by the model before calling tools. partial: beginning of an answer which was cancelled or failed; the model doesn't know it.
 // The reasoning is only the one of an answer; it is neither copied nor exported.
 // Knows nothing about the control which displays the entries.
 class AgentTranscript {
@@ -21,6 +22,8 @@ size_t FindLastPrompt () const;
 public:
 static constexpr size_t NONE = static_cast<size_t>(-1);
 
+// Whether the text of an entry is Markdown written by the model
+static bool IsWrittenByModel (const std::string& kind);
 // Title of an entry, with its date if known (agent_date_format in config.ini); empty for outputs of commands and tool calls, which belong to the prompt before them
 static wxString GetTitle (const nlohmann::json& entry);
 // Time of an entry, or of the metadata of a conversation, from and to its saved form; invalid date if it can't be read

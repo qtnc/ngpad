@@ -8,7 +8,7 @@ Notes de travail pour l'ajout d'agents IA dans l'éditeur. À relire avant de re
 2. La racine est celle du document actif (`App::ChooseAgentRoot()`).
 3. Choix de l'agent parmi ceux configurés (SingleChoiceDialog ; sauté s'il n'y en a qu'un), puis ouverture d'un dialogue non modal (`AgentDialog`). Titre = « Nom de l'agent (dossier) », modifiable par `/title`. F11 ouvre **toujours** une nouvelle conversation, même s'il y en a déjà pour la même racine.
 4. L'utilisateur tape son prompt et l'envoie avec Ctrl+Enter (`AgentDialog::SendInput()` → `AgentDialog::Send()`).
-5. Requête HTTP via `WebRequester`, réponse complète ajoutée par `AgentDialog::AddEntry()`.
+5. Requête HTTP via `HttpStream` (streaming) ou `WebRequester` (`"stream": false`), réponse ajoutée par `AgentDialog::AddEntry()`.
 6. Échap ne fait rien (supprimé pour éviter les fermetures accidentelles). La fermeture de la fenêtre (Alt+F4, « Fermer la conversation ») détruit le dialogue ; la conversation est déjà sauvegardée automatiquement. Confirmation si l'agent travaille.
 7. Plusieurs conversations possibles par racine, chacune dans sa fenêtre, avec ses propres autorisations de session. Passage de l'une à l'autre par Alt+Tab (barre des tâches).
 8. Conversations enregistrées (`.chat.json`) : Ctrl+S / Ctrl+Shift+S / Ctrl+O dans le dialogue, Shift+F11 depuis la fenêtre principale, sauvegarde automatique après chaque échange (voir « Sauvegarde des conversations »).
@@ -21,7 +21,7 @@ Notes de travail pour l'ajout d'agents IA dans l'éditeur. À relire avant de re
 - **Écritures** : confirmation à **chaque** écriture pour l'instant. Prochaine grande étape : les autorisations (conception terminée, voir la section « Autorisations »).
 - **Fichier déjà ouvert** : lecture ET écriture dans le contenu de l'éditeur (`FindEditor()`, `ReplaceAndPushUndoState`), sans enregistrement automatique. Fichier fermé : lecture / écriture sur disque (`LoadFile` / `SaveFile` + editorconfig). La confirmation indique lequel des deux cas s'applique.
 - **Messages de l'assistant gardés tels quels** dans l'historique (tous les champs renvoyés, dont le raisonnement), pour les renvoyer sans perte. Raisonnement non affiché. Voir « Avancement ».
-- **Pas de streaming** : on attend la réponse complète.
+- **Streaming** par défaut depuis le 2026-12-30, désactivable (`"stream": false`). Voir l'étape 8 de la refonte.
 - **Markdown** affiché tel quel. Vue web prévue (voir « Prochaines étapes », point 5b).
 - **Configuration** dans `config/agents.json` (application portable). Plus tard éventuellement : recherche dans %APPDATA% d'abord, et variables d'environnement dans la config avec la syntaxe `${env:NOM}`. Pas prioritaire tant qu'on n'utilise pas de vraies clés API.
 - API : format OpenAI `chat/completions` (champ `api` prévu pour d'autres formats plus tard, ex. Anthropic).
@@ -456,8 +456,8 @@ Discutée le 2026-12-29, étapes 1 à 7 faites (branche `agent-window`), les ét
 - Un lien activé s'ouvre dans le navigateur : la page elle-même ne navigue jamais, sinon la conversation affichée serait perdue.
 - Seules les réponses passent par md4c ; prompts, outils, erreurs et informations sont échappés comme du texte.
 
-### Streaming (étape séparée, après la refonte) (proposé)
-- `wxWebRequest::Storage_None` et `wxEVT_WEBREQUEST_DATA` donnent les données au fur et à mesure ; `WebRequester` ne gère que les changements d'état. Lire les événements SSE, reconstruire les appels d'outils morceau par morceau, garder tous les champs de l'assistant, demander `usage`.
+### Streaming (plan d'origine ; réalisation : étape 8)
+- `wxWebRequest::Storage_None` et `wxEVT_WEBREQUEST_DATA` donnent les données au fur et à mesure (**faux sous Windows**, voir l'étape 8) ; `WebRequester` ne gère que les changements d'état. Lire les événements SSE, reconstruire les appels d'outils morceau par morceau, garder tous les champs de l'assistant, demander `usage`.
 - md4c n'est pas incrémental : reconvertir la réponse en cours à intervalles réguliers, en ne remplaçant que ce message.
 - Option pour le désactiver ; annoncer le début et la fin, pas chaque morceau ; vérifier la position de lecture avec NVDA et JAWS.
 
@@ -533,7 +533,22 @@ Chacune compile et se teste seule :
    - `conversations/` est dans `.gitignore`.
    - `config/find-replace-history.ini` (historique personnel) exclu de l'archive par `z.bat` ; `UniversalSpeechd.dll`, que rien ne charge, supprimée. `zip -u` n'enlève jamais une entrée : pour retirer un fichier, `zip -d` ou recréer l'archive.
    - Archive essayée sous un autre nom, avec l'ancien `NGPad.exe` : reste à compiler en release avant de publier.
-8. Ensuite, séparément : streaming, puis images jointes (point 4) avec le bouton « Joindre ».
+8. **Streaming : fait le 2026-12-30, pas encore écouté par l'utilisateur.**
+   - **`wxWebRequest` ne convient pas** : avec `Storage_None`, il appelle `WinHttpReadData` avec un tampon de 64 Ko, qui n'est rendu que plein ou à la fin de la réponse (mesuré). `HttpStream` (`common/HttpStream.hpp`, `WinHttpStream.cpp`) utilise WinHTTP en mode asynchrone avec `WinHttpQueryDataAvailable` ; bibliothèque `-lwinhttp` dans le makefile. `"stream": false` et la liste des modèles passent toujours par `WebRequester`.
+   - **Garder `HttpStream` pour l'instant** (décidé par l'utilisateur le 2026-12-30), mais revenir à wxWidgets s'il intègre le correctif :
+     - Ce qui bloque : `wxEVT_WEBREQUEST_DATA` fonctionne, mais seulement tous les 64 Ko et à la fin de la réponse (testé avec l'événement lui-même, en HTTP et HTTPS, version 3.3.3). Toujours pas corrigé dans `master` au 2026-12-13 (3.9.0). Seul WinHTTP (Windows) est concerné.
+     - `GetNativeHandle()` ne suffit pas : la taille lue est fixée dans wxWidgets, et aucune option WinHTTP (numéros 1 à 230 essayés) n'y change rien.
+     - Correctif : `WinHttpQueryDataAvailable` avant de lire, avec `Storage_None`. Plan en anglais, patch et programmes de test dans `C:\MinGW\ProgQ\wx-webrequest-streaming\` (hors du dépôt). PR à proposer dans une conversation à part, si wxWidgets accepte le code généré par IA. Ne pas modifier wxWidgets d'ici là.
+     - Pour revenir à wxWidgets : vérifier que la version utilisée contient le correctif, ajouter `Storage_None` et l'événement de données à `WebRequester`, y brancher `ChatStream`, puis supprimer `HttpStream.hpp`, `WinHttpStream.cpp` et `-lwinhttp`. Refaire les tests d'annulation, de coupure et d'erreur HTTP.
+   - `ChatStream` (`AgentStream.*`, sans wx) : lit les événements SSE et reconstitue le message, avec tous ses champs (appels d'outils, `reasoning_details`). Un serveur qui ignore `stream` et répond en un seul JSON est accepté. Fin sans `finish_reason` ni `[DONE]` : erreur « interrompue ». `stream_options` demandé pour les tokens ; `null` dans `extraBody` l'enlève.
+   - Page : `ngpad.update` compare l'ancien et le nouveau contenu et ne touche qu'à ce qui change ; un texte qui s'allonge est complété. Au plus une mise à jour par seconde (`PARTIAL_ANSWER_INTERVAL`). La réponse finale prend la place du même bloc.
+   - Annonces : message envoyé, réponse en cours (une fois par échange), réponse reçue.
+   - Raisonnement : affiché seulement à la fin, dans le bloc unique.
+   - Deux nouvelles sortes d'entrées **(proposé)** : `step`, texte écrit avant un appel d'outil (il n'était pas affiché avant, même sans streaming) ; `partial`, début d'une réponse annulée ou en erreur, gardé à l'écran, inconnu du modèle.
+   - Annuler n'attend plus la fin annoncée par la requête (`WebRequester::Abort`). `WebRequester` traite aussi `State_Unauthorized` : une erreur 401 « Basic » bloquait la requête pour toujours.
+   - Vérifié par script sur un bureau invisible, avec un faux serveur, avec Edge et avec IE (54 vérifications chacun, et les 49 de l'étape 6b) : nœuds déjà lus et sélection conservés, coupures, erreurs, 25 annulations de suite, fermeture en cours de réponse. Non vérifié : lecteurs d'écran, vrai serveur, HTTPS. Compilé en debug seulement.
+   - Tests avec Edge en parallèle : un `WEBVIEW2_USER_DATA_FOLDER` par processus, sinon la page ne se charge pas sur un autre bureau.
+9. Images jointes (point 4) avec le bouton « Joindre ».
 
 ### Modèles et raisonnement (étape 6b)
 Plan d'origine ; pour ce qui a été décidé ensuite et réalisé, voir l'étape 6b ci-dessus.

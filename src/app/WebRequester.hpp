@@ -30,6 +30,8 @@ WebRequester (); // need to make public because of std::make_unique
 wxWebRequest Create (const wxString& url, const wxString& method = wxEmptyString);
 void SetBody (wxWebRequest& request, const wxString& contentType, const std::string& data);
 int Send (wxWebRequest& request, const WebRequestEventListener& listener, wxCriticalSection* cs = nullptr);
+// Cancel a request without waiting for its end: its listener is never called
+void Abort (wxWebRequest& request);
 };
 
 #endif
