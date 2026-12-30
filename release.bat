@@ -11,6 +11,7 @@ rem
 rem Variables d'environnement facultatives :
 rem   RELEASE_REPO   proprietaire/depot (sinon : depot du dossier courant)
 rem
+rem Le fichier de notes doit etre un .md ou un .txt.
 rem Un fichier SHA256SUMS.txt est genere et joint automatiquement.
 rem ============================================================
 setlocal EnableExtensions
@@ -34,6 +35,14 @@ gh auth status >nul 2>&1
 if errorlevel 1 goto :noauth
 
 if not exist "%NOTES%" goto :nonotes
+
+rem Garde-fou : les notes doivent etre un fichier texte, pas un script ou une archive
+set "NOTESOK="
+for %%N in ("%NOTES%") do (
+  if /i "%%~xN"==".md" set "NOTESOK=1"
+  if /i "%%~xN"==".txt" set "NOTESOK=1"
+)
+if not defined NOTESOK goto :badnotes
 
 rem --- Verification des fichiers et construction de la liste ---
 set "FILES="
@@ -60,6 +69,7 @@ set "REPOARG="
 if defined RELEASE_REPO set "REPOARG=--repo %RELEASE_REPO%"
 
 echo Publication de la release %TAG% ...
+echo Notes de version : "%NOTES%"
 gh release create "%TAG%" %FILES% "%SUMS%" --title "%TAG%" --notes-file "%NOTES%" %REPOARG% %FLAGS%
 set "RC=%ERRORLEVEL%"
 
@@ -92,6 +102,10 @@ exit /b 3
 
 :nonotes
 echo Erreur : fichier de notes introuvable : %NOTES%
+exit /b 4
+
+:badnotes
+echo Erreur : le fichier de notes doit etre un .md ou un .txt : "%NOTES%"
 exit /b 4
 
 :nofile
