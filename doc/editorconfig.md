@@ -8,7 +8,7 @@ Key | Value type | Default value | Description
 -----|-----|-----|-----
 charset | string | defined in configuration | Character encoding of the file
 indent_style: | tab, space | defined in configuration | Type of indentation
-indent_size | integer | defined in configuration  | Number of spaces of a level of indentation when indenting with spaces
+indent_size | integer | defined in configuration  | Number of spaces of a level of indentation when indenting with spaces. If it is defined, the indentation of the file isn't detected. Otherwise, the indentation found in the file takes precedence over `indent_style`, which is only used if nothing is indented in the file.
 insert_final_newline | boolean | false | Whether or not to automatically insert a final blank line at the end of the file
 line_Ending | crlf, lf, cr, ls, ps, rs, nel, nul | defined in configuration  | Type of line ending to use in the file
 trim_trailing_whitespace | boolean | false | Whether to automatically remove blank characters at the end of each line

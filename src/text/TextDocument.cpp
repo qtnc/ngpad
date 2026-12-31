@@ -32,6 +32,7 @@ int GetIndentType (const Properties& properties);
 void SetEncoding (Properties& properties, int encoding);
 void SetLineEnding (Properties& properties, int lineEnding);
 void SetIndentType (Properties& properties, int indentType);
+void ApplyDefaultIndentType (Properties& properties);
 bool LoadFile (const wxString& filename, wxString& text, Properties& properties);
 bool SaveFile (const wxString& filename, wxString& text, const Properties& properties);
 
@@ -114,11 +115,7 @@ void TextDocument::ApplyDefaultFormat () {
 Properties& config = wxGetApp().GetConfig();
 if (GetEncoding()==wxFONTENCODING_DEFAULT) SetEncoding(GetEncodingFromName(config.get("default_charset", "utf-8")));
 if (GetLineEnding()<0) SetLineEnding(GetLineEndingFromName(config.get("default_line_ending", "crlf")));
-if (GetIndentType()==0) {
-bool tab = config.get("default_indent_style", "space")=="tab";
-int size = (tab? -1 : 1) * config.get("default_indent_size", 4);
-SetIndentType(size);
-}
+ApplyDefaultIndentType(properties);
 }
 
 bool TextDocument::OnNewDocument () {

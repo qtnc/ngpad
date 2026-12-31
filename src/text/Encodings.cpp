@@ -396,19 +396,43 @@ if (text[i]=='\r' && i<text.size() -1 && text[i+1]=='\n') return LE_CRLF;
 else return LINE_ENDING_CHARS.find(text[i]) +1;
 }
 
-int DetectIndentType (wxString& text) {
-if (text.empty() || text[0]=='\t') return -4;
-int indentSize = 2520;
-for (size_t pos=0, len=std::min<size_t>(text.size(), 4096); pos<len && indentSize>1; ) {
-size_t rbol = text.find_first_not_of(" \t", pos);
-if (rbol==std::string::npos) break;
-rbol -= pos;
-if (rbol>0) indentSize = std::gcd(rbol, indentSize);
-size_t eol = text.find_first_of("\r\n", pos);
-if (eol==std::string::npos) break;
+/**
+Detect the indentation from the content of a file.
+@return -4 for tabs, the number of spaces of a level of indentation for spaces, or 0 if nothing is indented
+*/
+int DetectIndentType (const wxString& text) {
+int tabs = 0, spaces = 0, previous = 0, votes[9] = {0};
+for (size_t pos=0, len=std::min<size_t>(text.size(), 65536); pos<len; ) {
+size_t eol = std::min(text.find_first_of("\r\n", pos), text.size());
+size_t bol = pos;
 pos = text.find_first_not_of("\r\n", eol);
+size_t first = text.find_first_not_of(" \t", bol);
+if (first>=eol) continue; // blank line
+// Continuation of a block comment, usually aligned with a single additional space
+if (first>bol && text[first]=='*') continue;
+if (text[bol]=='\t') tabs++;
+else {
+int size = first - bol, level = size - previous;
+if (size>0) spaces++;
+if (level>0 && level<=8) votes[level]++;
+previous = size;
+}}
+if (tabs==0 && spaces==0) return 0;
+if (tabs>=spaces) return -4;
+// The most frequent difference between a line and a more indented following one; a single space is most often an alignment
+int best = 0;
+for (int i=2; i<=8; i++) if (votes[i]>votes[best]) best = i;
+return best>0? best : (votes[1]>0? 1 : 4);
 }
-return indentSize > 10? 4 : indentSize;
+
+/** Indentation to use when the content of the file gives no clue */
+void ApplyDefaultIndentType (Properties& properties) {
+if (GetIndentType(properties)!=0) return;
+auto& config = wxGetApp().GetConfig();
+std::string style = properties.get("indent_style", "");
+if (style!="tab" && style!="space") style = config.get("default_indent_style", "space");
+int size = config.get("default_indent_size", 4);
+SetIndentType(properties, style=="tab"? -size : size);
 }
 
 bool ReadAndDecode (wxFile& file, wxString& text, int& encoding) {
@@ -449,7 +473,11 @@ int lineEnding = DetectLineEnding(text);
 if (lineEnding<0) lineEnding = GetLineEndingFromName(config.get("default_line_ending", "crlf"));
 SetLineEnding(properties, lineEnding);
 }
-if (GetIndentType(properties)==0 && !text.empty()) SetIndentType(properties, DetectIndentType(text));
+if (GetIndentType(properties)==0) {
+int indentType = DetectIndentType(text);
+if (indentType!=0) SetIndentType(properties, indentType);
+else ApplyDefaultIndentType(properties);
+}
 AdjustLineEnding(text, LE_LF);
 return true;
 }
