@@ -25,6 +25,9 @@
 #define SESSION_RELOAD_WHEN_EMPTY 1
 #define SESSION_RELOAD_ALWAYS 2
 
+// Number of columns of a tab when neither tab_width nor indent_size are configured
+#define DEFAULT_TAB_WIDTH 8
+
 #define LE_CRLF 0
 #define LE_LF 1
 #define LE_CR 2

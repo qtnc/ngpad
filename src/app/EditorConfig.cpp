@@ -11,7 +11,7 @@
 
 const std::vector<std::string> STANDARD_EDITORCONFIG_KEYS = {
 "charset",
-"indent_style", "indent_size",
+"indent_style", "indent_size", "tab_width",
 "line_ending", "insert_final_newline", "trim_trailing_whitespace"
 };
 
@@ -78,7 +78,9 @@ void includeEditorconfigFile (Properties& properties, const wxString& documentFi
 void readEditorconfigFile (Properties& properties, std::istream& in, const wxString& documentFile, const wxString& configFile, bool replace, bool skip) {
 std::string line;
 while (std::getline(in, line)) {
-trim(line); to_lower(line);
+trim(line);
+std::string original = line;
+to_lower(line);
 if (line.empty() || line[0]=='#' || line[0]==';') continue;
 if (line[0]=='[' && line[line.size() -1]==']') {
 line.erase(line.begin()); line.erase(line.end() -1); trim(line);
@@ -90,6 +92,9 @@ if (skip) continue;
 auto i = line.find('=');
 if (i==std::string::npos) continue;
 std::string key = line.substr(0, i), value = line.substr(i+1);
+// Keywords are case sensitive in most languages
+bool caseSensitive = starts_with(key, "stc_keywords");
+if (caseSensitive) value = original.substr(i+1);
 while (ends_with(value, "\\") && std::getline(in, line)) {
 trim(line);
 value.pop_back();
@@ -98,7 +103,8 @@ value += line;
 }
 unescape(value);
 trim(key); trim(value);
-to_lower(key); to_lower(value);
+to_lower(key);
+if (!caseSensitive) to_lower(value);
 if (starts_with(value, "\\@")) value = value.substr(2);
 
 if (key=="root" && value=="true") {

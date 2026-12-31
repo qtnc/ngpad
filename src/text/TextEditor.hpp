@@ -16,6 +16,7 @@ struct TextView* view;
 mutable int anchor = 0;
 mutable int secondCursor = -1;
 unsigned long long lastKeyPress = 0;
+int displayedTabWidth = 0;
 std::unique_ptr<TextBlockFinder> blockFinder;
 std::unique_ptr<TextMarkerFinder> markerFinder;
 
@@ -40,6 +41,7 @@ wxString GetIndentText ();
 wxString GetWordSeparators ();
 bool IsUsingCamelCaseWords ();
 virtual TextEditor* SetAutoWrap (bool wrap) = 0;
+virtual void SetDisplayedTabWidth (int columns) = 0;
 struct TextDocument* GetDocument ();
 TextBlockFinder& GetBlockFinder ();
 TextMarkerFinder& GetMarkerFinder ();

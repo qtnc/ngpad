@@ -4,15 +4,18 @@
 #include "TextDocument.hpp"
 #include "TextCommand.hpp"
 #include "TextParser.hpp"
+#include "STCSyntax.hpp"
 #include "../app/App.hpp"
 #include "../common/stringUtils.hpp"
 #include <wx/regex.h>
 #include <wx/stc/stc.h>
+#include<algorithm>
 
 struct TextCtrlTextEditor: TextEditorCtrl<wxTextCtrl> {
 TextCtrlTextEditor (TextView* view, wxWindow* parent, int id, const wxString& text, const wxPoint& pos, const wxSize& size, long flags);
 wxControl* GetControl () override { return this; }
 TextEditor* SetAutoWrap (bool newWrap) override;
+void SetDisplayedTabWidth (int columns) override;
 wxWindow* GetEditableWindow () override { return wxTextCtrlBase::GetEditableWindow(); }
 #ifdef __WIN32
 void SetValue (const wxString& text) override {
@@ -42,6 +45,16 @@ auto& props = doc->GetProperties();
 auto te = TextEditor::Create(*view, GetParent(), props);
 TransferCtrlState(*te);
 return te;
+}
+
+void TextCtrlTextEditor::SetDisplayedTabWidth (int columns) {
+displayedTabWidth = columns;
+#ifdef __WIN32
+// In dialog units: a quarter of the average character width
+UINT width = columns * 4;
+SendMessage(GetHWND(), EM_SETTABSTOPS, 1, reinterpret_cast<LPARAM>(&width));
+Refresh();
+#endif
 }
 
 TextDocument* TextEditor::GetDocument () {
@@ -94,6 +107,8 @@ bool modified = IsModified();
 te.SetValue(GetValue());
 te.SetSelection(start, end);
 te.SetModified(modified);
+// indent_size may have been detected or changed since the creation of the editor: keep the same display
+te.SetDisplayedTabWidth(displayedTabWidth);
 }
 
 int TextEditor::GetIndentType () {
@@ -749,8 +764,14 @@ struct STCTextEditor: TextEditorCtrl<wxStyledTextCtrl> {
 STCTextEditor (TextView* view, wxWindow* parent, int id, const wxString& text, const wxPoint& pos, const wxSize& size, long flags);
 wxControl* GetControl () override { return this; }
 TextEditor* SetAutoWrap (bool newWrap) override;
+void SetDisplayedTabWidth (int columns) override;
+void ShowLineNumbers ();
+void UpdateLineNumberWidth ();
+int lineNumberDigits = 0;
 wxWindow* GetEditableWindow () override { return this; } //wxTextCtrlBase::GetEditableWindow(); }
 void SetValue (const wxString& text) override { wxStyledTextCtrl::SetValue(text); }
+// wxStyledTextCtrl::MarkDirty is not implemented and triggers an assertion
+void MarkDirty () override { MarkModified(true); }
 };
 
 STCTextEditor::STCTextEditor (TextView* view0, wxWindow* parent, int id, const wxString& text, const wxPoint& pos, const wxSize& size, long flags) {
@@ -762,6 +783,85 @@ wxStyledTextCtrl::Create(parent, id, pos, size, flags | wxTE_MULTILINE | wxTE_NO
 //Bind(wxEVT_TEXT_CUT, &TextEditor::OnCut, this);
 //Bind(wxEVT_TEXT_PASTE, &TextEditor::OnPaste, this);
 SetValue(text);
+}
+
+void STCTextEditor::SetDisplayedTabWidth (int columns) {
+displayedTabWidth = columns;
+SetTabWidth(columns);
+}
+
+void STCTextEditor::ShowLineNumbers () {
+SetMarginType(0, wxSTC_MARGIN_NUMBER);
+SetMarginWidth(1, 0);
+UpdateLineNumberWidth();
+Bind(wxEVT_STC_UPDATEUI, [this](auto& e){ UpdateLineNumberWidth(); e.Skip(); });
+Bind(wxEVT_STC_ZOOM, [this](auto& e){ lineNumberDigits=0; UpdateLineNumberWidth(); e.Skip(); });
+}
+
+void STCTextEditor::UpdateLineNumberWidth () {
+// At least 4 digits, so that the text rarely moves
+int digits = std::max<int>(4, std::to_string(GetLineCount()).size());
+if (digits==lineNumberDigits) return;
+lineNumberDigits = digits;
+SetMarginWidth(0, TextWidth(wxSTC_STYLE_LINENUMBER, wxString('9', digits)) + FromDIP(8));
+}
+
+/** Visual settings common to all types of editors, read from the document properties */
+struct VisualSettings {
+wxColour textColor, backgroundColor;
+int tabWidth, marginLeft, marginRight;
+VisualSettings (const Properties& props);
+};
+
+static bool IsHighContrast () {
+#ifdef __WIN32
+HIGHCONTRAST hc = {};
+hc.cbSize = sizeof(hc);
+return SystemParametersInfo(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags&HCF_HIGHCONTRASTON);
+#else
+return false;
+#endif
+}
+
+/** Return an invalid color if the property isn't set or isn't a color, or if the system is in high contrast mode, which takes precedence */
+static wxColour GetColorProperty (const Properties& props, const std::string& key) {
+std::string value = props.get(key, "");
+wxColour color;
+if (value.empty() || IsHighContrast() || !color.Set(U(value))) return wxColour();
+return wxColour(color.Red(), color.Green(), color.Blue());
+}
+
+/** Return -1 if the property isn't set */
+static int GetSizeProperty (const Properties& props, const std::string& key, int max) {
+return std::clamp(props.get(key, -1), -1, max);
+}
+
+/** Change only the font attributes that are set; return false if there are none */
+static bool ApplyFontProperties (const Properties& props, wxFont& font) {
+std::string face = props.get("font_face", "");
+int size = props.get("font_size", 0), weight = props.get("font_weight", 0);
+bool changed = false;
+if (!face.empty() && font.SetFaceName(U(face))) changed = true;
+if (size>0) {
+font.SetPointSize(std::min(size, 200));
+changed = true;
+}
+if (weight>0) {
+font.SetNumericWeight(std::min(weight, 1000));
+changed = true;
+}
+return changed;
+}
+
+VisualSettings::VisualSettings (const Properties& props):
+textColor(GetColorProperty(props, "text_color")),
+backgroundColor(GetColorProperty(props, "background_color")),
+tabWidth(props.get("tab_width", 0)),
+marginLeft(GetSizeProperty(props, "margin_left", 500)),
+marginRight(GetSizeProperty(props, "margin_right", 500)) {
+// As in the editorconfig specification, tab_width defaults to indent_size
+if (tabWidth<=0) tabWidth = props.get("indent_size", 0);
+tabWidth = tabWidth>0? std::min(tabWidth, 100) : DEFAULT_TAB_WIDTH;
 }
 
 void TextEditor::Register (const std::string& name, const TextEditor::Factory& factory) {
@@ -779,22 +879,96 @@ if (props.get("grammar_check", true)) proof = proof.GrammarCheck();
 te->EnableProofCheck(proof);
 }
 
-std::string face = props.get("font_face", ""); 
-int size = props.get("font_size", 0), weight = props.get("font_weight", 0);
-if (!face.empty() && size) {
-wxFontInfo info(size);
-info = info.FaceName(U(face));
-if (weight) info = info.Weight(weight);
-te->SetFont(wxFont(info));
-}
+VisualSettings visual(props);
+wxFont font = te->GetFont();
+if (ApplyFontProperties(props, font)) te->SetFont(font);
+if (visual.textColor.IsOk()) te->SetForegroundColour(visual.textColor);
+if (visual.backgroundColor.IsOk()) te->SetBackgroundColour(visual.backgroundColor);
+te->SetDisplayedTabWidth(visual.tabWidth);
+#ifdef __WIN32
+if (visual.marginLeft>=0) SendMessage(te->GetHWND(), EM_SETMARGINS, EC_LEFTMARGIN, MAKELPARAM(te->FromDIP(visual.marginLeft), 0));
+if (visual.marginRight>=0) SendMessage(te->GetHWND(), EM_SETMARGINS, EC_RIGHTMARGIN, MAKELPARAM(0, te->FromDIP(visual.marginRight)));
+#endif
 
 return te;
+}
+
+/** Settings which only exist in the scintilla editor. They must never change the text, the caret position, nor the effect of any key. */
+static void ApplySTCProperties (STCTextEditor* te, const Properties& props, const VisualSettings& visual) {
+wxFont font = te->StyleGetFont(wxSTC_STYLE_DEFAULT);
+bool fontChanged = ApplyFontProperties(props, font);
+if (fontChanged || visual.textColor.IsOk() || visual.backgroundColor.IsOk() || !props.get("stc_lexer", "").empty()) {
+wxColour numberBackground = te->StyleGetBackground(wxSTC_STYLE_LINENUMBER);
+if (fontChanged) te->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
+if (visual.textColor.IsOk()) te->StyleSetForeground(wxSTC_STYLE_DEFAULT, visual.textColor);
+if (visual.backgroundColor.IsOk()) te->StyleSetBackground(wxSTC_STYLE_DEFAULT, visual.backgroundColor);
+te->StyleClearAll();
+// StyleClearAll gives a system background to line numbers, unsuitable when used together with a custom text color
+bool customColors = visual.textColor.IsOk() || visual.backgroundColor.IsOk();
+te->StyleSetBackground(wxSTC_STYLE_LINENUMBER, customColors? te->StyleGetBackground(wxSTC_STYLE_DEFAULT) : numberBackground);
+}
+ApplySyntaxHighlighting(*te, props, !IsHighContrast());
+
+if (visual.marginLeft>=0) te->SetMarginLeft(te->FromDIP(visual.marginLeft));
+if (visual.marginRight>=0) te->SetMarginRight(te->FromDIP(visual.marginRight));
+
+if (props.get("stc_line_numbers", false)) te->ShowLineNumbers();
+
+wxColour color = GetColorProperty(props, "stc_current_line_color");
+if (color.IsOk()) {
+te->SetCaretLineVisible(true);
+te->SetCaretLineBackground(color);
+}
+color = GetColorProperty(props, "stc_selection_color");
+if (color.IsOk()) te->SetSelBackground(true, color);
+color = GetColorProperty(props, "stc_selection_text_color");
+if (color.IsOk()) te->SetSelForeground(true, color);
+
+// By default, the caret follows the text color, otherwise it could be invisible on a dark background
+color = GetColorProperty(props, "stc_caret_color");
+if (!color.IsOk()) color = visual.textColor;
+if (color.IsOk()) te->SetCaretForeground(color);
+int value = props.get("stc_caret_width", 0);
+// Never 0: screen readers follow the caret
+if (value>0) te->SetCaretWidth(std::min(value, 3));
+value = GetSizeProperty(props, "stc_caret_blink", 10000);
+if (value>=0) te->SetCaretPeriod(value);
+
+value = props.get("stc_edge_column", 0);
+if (value>0) {
+te->SetEdgeMode(wxSTC_EDGE_LINE);
+te->SetEdgeColumn(value);
+color = GetColorProperty(props, "stc_edge_color");
+if (color.IsOk()) te->SetEdgeColour(color);
+}
+if (props.get("stc_indent_guides", false)) te->SetIndentationGuides(wxSTC_IV_LOOKBOTH);
+if (props.get("stc_show_whitespace", false)) {
+te->SetViewWhiteSpace(wxSTC_WS_VISIBLEALWAYS);
+te->SetWhitespaceSize(2);
+}
+value = te->FromDIP(GetSizeProperty(props, "stc_line_spacing", 100));
+if (value>0) {
+te->SetExtraAscent(value/2);
+te->SetExtraDescent(value - value/2);
+}
+
+std::string mode = props.get("stc_wrap_indent", "none");
+if (mode=="same") te->SetWrapIndentMode(wxSTC_WRAPINDENT_SAME);
+else if (mode=="indent") te->SetWrapIndentMode(wxSTC_WRAPINDENT_INDENT);
+mode = props.get("stc_wrap_symbol", "none");
+if (mode=="start") te->SetWrapVisualFlags(wxSTC_WRAPVISUALFLAG_START);
+else if (mode=="end") te->SetWrapVisualFlags(wxSTC_WRAPVISUALFLAG_END);
+else if (mode=="both") te->SetWrapVisualFlags(wxSTC_WRAPVISUALFLAG_START | wxSTC_WRAPVISUALFLAG_END);
 }
 
 static TextEditor* createSTCTextEditor (TextView& view, wxWindow* parent, Properties& props) {
 bool wrap = props.get("line_wrap", false);
 long flags = (wrap? wxTE_BESTWRAP : wxHSCROLL | wxTE_DONTWRAP);
 auto te = new STCTextEditor(&view, parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, flags);
+if (wrap) te->SetWrapMode(wxSTC_WRAP_WORD);
+VisualSettings visual(props);
+te->SetDisplayedTabWidth(visual.tabWidth);
+ApplySTCProperties(te, props, visual);
 return te;
 }
 
