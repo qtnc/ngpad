@@ -1,10 +1,10 @@
 EXENAME=NGPad
 DEFINES=$(options) HAVE_W32API_H __WXMSW__ _UNICODE WXUSINGDLL NOPCH
 
-VERSION_MAJOR=$(shell lua -e "print(os.date('%Y')+0)")
-VERSION_MINOR=$(shell lua -e "print(os.date('%m')+0)")
-VERSION_BUILD_MAJOR=$(shell lua -e "print(os.date('%d')+0)")
-VERSION_BUILD_MINOR=$(shell lua -e "print(os.date('%H')+0)")
+VERSION_MAJOR:=$(shell lua -e "print(os.date('%Y')+0)")
+VERSION_MINOR:=$(shell lua -e "print(os.date('%m')+0)")
+VERSION_BUILD_MAJOR:=$(shell lua -e "print(os.date('%d')+0)")
+VERSION_BUILD_MINOR:=$(shell lua -e "print(os.date('%H')+0)")
 VERSION_STRING=$(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_BUILD_MAJOR)
 
 ifeq ($(OS),Windows_NT)
