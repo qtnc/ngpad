@@ -208,9 +208,29 @@ for (int i=0, n=cmd.GetParamCount(); i<n; i++) cmdLineArgs.push_back(cmd.GetPara
 return true;
 }
 
+// Agents are destroyed with the main window, without being asked. Consoles are documents: each one asks for its own command.
+bool App::ConfirmCloseAgents () {
+wxString names;
+for (auto win: wxTopLevelWindows) {
+auto dlg = dynamic_cast<AgentDialog*>(win);
+if (dlg && !dlg->IsBeingDeleted() && dlg->IsBusy()) names << "\n" << dlg->GetTitle();
+}
+return names.empty() || wxYES==wxMessageBox(U(format(GetTranslation("AgentQuitBusy"), U(names))), GetAppDisplayName(), wxYES_NO | wxICON_QUESTION, mainWindow);
+}
+
 void App::OnClose (wxCloseEvent& e) {
+if (e.CanVeto() && !ConfirmCloseAgents()) {
+e.Veto();
+return;
+}
 if (GetSessionMode()!=SESSION_RELOAD_NEVER) SaveSession();
 closing = true;
+// wxDocParentFrame would also do it, but without telling that the user finally chose not to close
+if (!docManager->Clear(!e.CanVeto())) {
+closing = false;
+e.Veto();
+return;
+}
 e.Skip();
 }
 
@@ -369,9 +389,14 @@ wxBufferedOutputStream bOut(fOut);
 wxStdOutputStream out(bOut);
 Properties session;
 auto& wxdocs = docManager->GetDocuments();
+int count = 0;
 for (size_t i=0; i<wxdocs.size(); i++) {
 auto doc = static_cast<AbstractDocument*>(wxdocs[i]);
-session.put("document" + std::to_string(i+1), doc->GetFilename());
+// Consoles and documents never saved only have a made-up name, which would be opened as an empty file.
+// Reading stops at the first missing number.
+if (!doc->GetDocumentSaved()) continue;
+// Backslashes are unescaped when reading: without this, \n and \r in a path become line breaks
+session.put("document" + std::to_string(++count), replace_all_copy(U(doc->GetFilename()), "\\", "\\\\"));
 }
 session.save(out);
 return true;
@@ -731,8 +756,10 @@ if (closing) return;
 CallAfter([=](){
 if (docManager->GetDocuments().empty()
 && (GetWindowMode()==MODE_SDI || config.get("exit_on_last_close", true))
-) mainWindow->Close();
-});
+) {
+// The user may choose to stay because an agent is working
+if (!mainWindow->Close()) CreateNewEmptyDocument();
+}});
 }
 
 bool App::IsValidDocument (wxDocument* doc) {

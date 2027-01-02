@@ -3,6 +3,8 @@
 #include "ConsoleEditor.hpp"
 #include "../app/App.hpp"
 #include "../common/println.hpp"
+#include<atomic>
+#include<thread>
 
 wxIMPLEMENT_DYNAMIC_CLASS(ConsoleView, wxView);
 
@@ -45,19 +47,71 @@ bool ConsoleView::ExecuteCommand (const wxString& cmd) {
 println("Executing command: {}", U(cmd));
 auto proc = wxProcess::Open(cmd, wxEXEC_ASYNC | wxEXEC_HIDE_CONSOLE);
 if (!proc) return false;
-auto doc = static_cast<ConsoleDocument*>(GetDocument());
+ReleaseCommand(false);
+process = proc;
 wxMBConv& conv = wxConvLocal; //wxConvUTF8;
-liveAppender1 = std::make_unique<CommandLiveTextAppender>( *proc->GetInputStream(), proc, editor, conv);
-liveAppender2 = std::make_unique<CommandLiveTextAppender>( *proc->GetErrorStream(), proc, editor, conv, liveAppender1.get());
-liveSubmitter = std::make_unique<CommandLiveTextSubmitter>( *proc->GetOutputStream(), proc, editor, conv, liveAppender1.get());
-proc->Bind(wxEVT_END_PROCESS, [&](auto&e){ 
-println("Process exited with code {}", e.GetExitCode());
-liveAppender1.reset();
-liveAppender2.reset();
-liveSubmitter.reset();
-e.Skip(); 
-});
+liveAppender1 = std::make_unique<CommandLiveTextAppender>( *proc->GetInputStream(), editor, conv);
+liveAppender2 = std::make_unique<CommandLiveTextAppender>( *proc->GetErrorStream(), editor, conv, liveAppender1.get());
+liveSubmitter = std::make_unique<CommandLiveTextSubmitter>( *proc->GetOutputStream(), editor, conv, liveAppender1.get());
+proc->Bind(wxEVT_END_PROCESS, &ConsoleView::OnProcessEnd, this);
 return true;
+}
+
+void ConsoleView::OnProcessEnd (wxProcessEvent& e) {
+println("Process exited with code {}", e.GetExitCode());
+for (auto appender: { liveAppender1.get(), liveAppender2.get() }) static_cast<CommandLiveTextAppender*>(appender)->Finish();
+process = nullptr;
+ResetCommandStreams();
+// Not processed: the process object deletes itself
+e.Skip();
+}
+
+void ConsoleView::ResetCommandStreams () {
+// They use the streams of the process, and the insertion point of the first one
+liveSubmitter.reset();
+liveAppender2.reset();
+liveAppender1.reset();
+}
+
+// Read and forget the output of a process until its end: it would be blocked as soon as the pipes are full
+static void DiscardOutput (wxProcess* proc) {
+struct State {
+std::atomic<bool> ended { false };
+std::thread thread;
+};
+auto state = std::make_shared<State>();
+// No more input can be given
+proc->CloseOutput();
+state->thread = std::thread([state=state.get(), in=proc->GetInputStream(), err=proc->GetErrorStream()](){
+char buf[4096];
+while (!state->ended) {
+bool any = false;
+for (auto stream: { in, err }) {
+if (!stream->CanRead()) continue;
+stream->Read(buf, sizeof(buf));
+any = true;
+}
+if (!any) Sleep(20);
+}});
+proc->Bind(wxEVT_END_PROCESS, [state](wxProcessEvent& e){
+state->ended = true;
+state->thread.join();
+e.Skip();
+});
+}
+
+void ConsoleView::ReleaseCommand (bool kill) {
+if (!process) return;
+auto proc = process;
+process = nullptr;
+proc->Unbind(wxEVT_END_PROCESS, &ConsoleView::OnProcessEnd, this);
+ResetCommandStreams();
+if (kill) wxProcess::Kill(proc->GetPid(), wxSIGKILL, wxKILL_CHILDREN);
+else DiscardOutput(proc);
+}
+
+ConsoleView::~ConsoleView () {
+ReleaseCommand(false);
 }
 
 void ConsoleView::ClearConsole () {

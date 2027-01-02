@@ -12,6 +12,10 @@ bool OnMenuAction (wxCommandEvent& e) override;
 bool OnNewDocument () override;
 bool DoOpenDocument (const wxString& filename) override;
 bool DoSaveDocument (const wxString& filename) override;
+// Called before closing: ask what to do with the command if it is still running
+bool OnSaveModified () override;
+// The closing can't be refused, for example when Windows shuts down: stop the command without asking
+void OnSaveBeforeForceClose () override;
 
 bool DoQuickJump (const wxString& cmd) override;
 

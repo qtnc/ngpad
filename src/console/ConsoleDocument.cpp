@@ -26,6 +26,26 @@ bool ConsoleDocument::DoSaveDocument (const wxString& filename) {
 return true;
 }
 
+bool ConsoleDocument::OnSaveModified () {
+auto view = static_cast<ConsoleView*>(GetFirstView());
+if (view && view->IsCommandRunning()) {
+// A command can be a program with its own window, which has no reason to be closed with the console
+wxMessageDialog dlg(GetDocumentWindow(), MSG("ConsoleCloseBusy"), GetUserReadableName(), wxYES_NO | wxCANCEL | wxICON_QUESTION);
+dlg.SetYesNoCancelLabels(MSG("ConsoleStopCommand"), MSG("ConsoleKeepCommand"), MSG("ConsoleDontClose"));
+int result = dlg.ShowModal();
+if (result!=wxID_YES && result!=wxID_NO) return false;
+// Nothing to do if it has ended in the meantime. Once released, the question isn't asked again.
+view->ReleaseCommand(result==wxID_YES);
+}
+return AbstractDocument::OnSaveModified();
+}
+
+void ConsoleDocument::OnSaveBeforeForceClose () {
+auto view = static_cast<ConsoleView*>(GetFirstView());
+if (view) view->ReleaseCommand(true);
+AbstractDocument::OnSaveBeforeForceClose();
+}
+
 bool ConsoleDocument::OnNewDocument () {
 if (!AbstractDocument::OnNewDocument()) return false;
 UpdateAllViews();

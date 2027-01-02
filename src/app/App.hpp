@@ -83,6 +83,7 @@ bool IsValidView (wxView* view);
 bool LoadPlugin (const std::string& name);
 bool ReloadSession ();
 bool SaveSession ();
+bool ConfirmCloseAgents ();
 
 AbstractDocument* FindDocument (const wxString& filename);
 AbstractDocument* OpenOrCreateDocument (const wxString& filename) override;

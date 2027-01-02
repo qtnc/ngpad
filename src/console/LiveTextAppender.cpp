@@ -18,20 +18,47 @@ te(te0), realInsertionPoint(0), insertionPoint(otherAppender? otherAppender->Get
 realInsertionPoint = te->GetInsertionPoint();
 }
 
-CommandLiveTextSubmitter::CommandLiveTextSubmitter (wxOutputStream& out0, wxProcess* proc0, wxTextEntryBase* te0, wxMBConv& conv0, LiveTextAppender* otherAppender):
-LiveTextSubmitter(te0, otherAppender), out(out0, wxEOL_NATIVE, conv0), proc(proc0)  
+CommandLiveTextSubmitter::CommandLiveTextSubmitter (wxOutputStream& out0, wxTextEntryBase* te0, wxMBConv& conv0, LiveTextAppender* otherAppender):
+LiveTextSubmitter(te0, otherAppender), out(out0, wxEOL_NATIVE, conv0)
 { }
 
-CommandLiveTextAppender::CommandLiveTextAppender (wxInputStream& in0, wxProcess* proc0, wxTextEntryBase* te0, wxMBConv& conv0, LiveTextAppender* otherAppender):
-LiveTextAppender(te0, otherAppender), in(in0), proc(proc0), conv(conv0), thread(), stopped(false)
+CommandLiveTextAppender::CommandLiveTextAppender (wxInputStream& in0, wxTextEntryBase* te0, wxMBConv& conv0, LiveTextAppender* otherAppender):
+LiveTextAppender(te0, otherAppender), in(in0), conv(conv0)
 {
-if (proc) proc->Bind(wxEVT_END_PROCESS, [&](auto&e){ Stop(); e.Skip(); });
-thread = std::thread([&](){ Run(); });
+thread = std::thread([this](){ Run(); });
 }
 
 CommandLiveTextAppender::~CommandLiveTextAppender () {
-Stop();
+*alive = false;
+stopped = true;
 if (thread.joinable()) thread.join();
+}
+
+void CommandLiveTextAppender::Finish () {
+ended = true;
+if (thread.joinable()) thread.join();
+AppendPending();
+}
+
+void CommandLiveTextAppender::Post (const wxString& text) {
+bool first;
+{
+std::lock_guard<std::mutex> lock(mutex);
+first = pending.empty();
+pending += text;
+}
+// Otherwise, a call which will also take this text is already queued
+if (first) wxGetApp().CallAfter([this, alive=alive](){ if (*alive) AppendPending(); });
+}
+
+void CommandLiveTextAppender::AppendPending () {
+// All at once: line by line, a long output would block the interface
+wxString text;
+{
+std::lock_guard<std::mutex> lock(mutex);
+text.swap(pending);
+}
+if (!text.empty()) Append(text);
 }
 
 void LiveTextAppender::Append (const wxString& s, bool say) {
@@ -100,29 +127,34 @@ println("Running live text appender");
 char buf[4096] = {0};
 int i=0;
 auto lastReadTime = mtime();
+decltype(lastReadTime) endTime = 0;
+auto flush = [&](){
+buf[i] = 0;
+wxString s(buf, conv, i);
+AdjustLineEnding(s, LE_LF);
+i=0;
+Post(s);
+};
 while (!stopped && !in.Eof()) {
 auto& c = buf[i];
 auto time = mtime();
-if (stopped) break;
+// Before CanRead: what the process wrote just before its end must still be read
+bool last = ended;
+if (last && !endTime) endTime = time;
+// A program started in the background by the command may keep the stream open and continue to write in it: it isn't waited for
+if (last && time-endTime>1000) break;
 if (in.CanRead()) {
 i++;
 c = 0;
 in.Read(&c, 1);
 lastReadTime = time;
 }
+else if (last) break;
 else Sleep(10);
 if (i<=0) continue;
-if (c=='\n' || !c || i>=4094 || in.LastRead()!=1 || time-lastReadTime>250) {
-buf[i] = 0;
-wxString s(buf, conv, i);
-AdjustLineEnding(s, LE_LF);
-i=0;
-RunEDT([=](){
-Append(s);
-});
+if (c=='\n' || !c || i>=4094 || in.LastRead()!=1 || time-lastReadTime>250) flush();
 }
-}
-stopped = true;
+if (i>0 && !stopped) flush();
 println("Live text appender finished");
 }
 
