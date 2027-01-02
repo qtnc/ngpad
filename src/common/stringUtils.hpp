@@ -63,6 +63,14 @@ template<class T> inline bool isBlank (const T& str) {
 return str.empty() || realBeginningOfLine(str) >= str.size();
 }
 
+// Inverse of unescape
+template<class T> void escape (T& str) {
+replace_all(str, "\\", "\\\\");
+replace_all(str, "\t", "\\t");
+replace_all(str, "\n", "\\n");
+replace_all(str, "\r", "\\r");
+}
+
 template<class T> void unescape (T& str) {
 replace_all(str, "\\\\", "\1");
 replace_all(str, "\\t", "\t");

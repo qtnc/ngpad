@@ -395,8 +395,7 @@ auto doc = static_cast<AbstractDocument*>(wxdocs[i]);
 // Consoles and documents never saved only have a made-up name, which would be opened as an empty file.
 // Reading stops at the first missing number.
 if (!doc->GetDocumentSaved()) continue;
-// Backslashes are unescaped when reading: without this, \n and \r in a path become line breaks
-session.put("document" + std::to_string(++count), replace_all_copy(U(doc->GetFilename()), "\\", "\\\\"));
+session.put("document" + std::to_string(++count), U(doc->GetFilename()));
 }
 session.save(out);
 return true;
